@@ -3,7 +3,7 @@
 This workspace contains the project's ROS 2 packages and the PX4 interfaces
 required to build them. The Gazebo/PX4 side lives in
 [`px4-f550-gz/`](../px4-f550-gz/README.md); the complete launch example is in
-the [repository README](../README.md#complete-launch-example-one-terminal-per-process).
+the [repository README](../README.md#manual-alternative-one-terminal-per-process).
 
 ## Packages
 
@@ -195,7 +195,7 @@ the detector and the `packaging` fix are documented in
 [`src/f550_vision/README.md`](src/f550_vision/README.md#which-python-runs-the-detector).
 
 Run the launch in a separate terminal from the DDS agent and PX4 SITL; see the
-[complete launch example](../README.md#complete-launch-example-one-terminal-per-process).
+[complete launch example](../README.md#manual-alternative-one-terminal-per-process).
 The control nodes publish to `/fmu/in/...`; the mission and monitor nodes read
 PX4 state from `/fmu/out/...`. Parameters, topics and tests are documented in
 each package README linked above.

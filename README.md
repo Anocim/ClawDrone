@@ -1,133 +1,145 @@
 # ClawDrone
 
 Simulation and control stack for a DJI F550 hexacopter: PX4 SITL + Gazebo Sim
-models, and a ROS 2 Humble workspace for offboard control, telemetry monitoring
-and downward-camera perception.
-
-> **Tested with:**
-> - Ubuntu 22.04.5 LTS
-> - PX4-Autopilot `95ede794c0` (`v1.18.0-beta1-1084-g95ede794c0`)
-> - Gazebo Sim 8.10.0 (Harmonic)
-> - ROS 2 Humble
-> - Micro-XRCE-DDS Agent `v2.4.2`
-> - Vendored `px4_msgs` commit `2e892300d8c20d3c29e198e324a10854b40ab8d3`
+models, and a ROS 2 Humble workspace for control, telemetry monitoring and
+downward-camera perception with YOLO.
 
 This repository lives on the `Simulation_Control` branch.
 
-## Repository structure
+## Contents
 
-This README is the entry point. Each directory contains the detailed
-instructions for its own part of the project:
-
-| Path | What it contains | Detailed documentation |
+| Path | What it contains | Details |
 |---|---|---|
-| `px4-f550-gz/` | Gazebo models, PX4 airframes, installer, worlds, bundled meshes | [px4-f550-gz/README.md](px4-f550-gz/README.md) |
-| `px4-f550-gz/variants/` | Six installable F550 variants plus the template | [variants/README.md](px4-f550-gz/variants/README.md) |
-| `px4-f550-gz/worlds/` | `tenis` world for the ball-retrieval experiments | [worlds/README.md](px4-f550-gz/worlds/README.md) |
-| `f550_ws/` | ROS 2 workspace: bringup, control, monitor, vision and vendored `px4_msgs` | [f550_ws/README.md](f550_ws/README.md) |
-| `f550_ws/INSTALL.md` | Dependency installation (ROS, Gazebo bridge, YOLO environment) | [f550_ws/INSTALL.md](f550_ws/INSTALL.md) |
+| `px4-f550-gz/` | Gazebo models, PX4 airframes, installer, worlds and bundled meshes | [README](px4-f550-gz/README.md) |
+| `px4-f550-gz/variants/` | Six installable F550 variants plus the template | [README](px4-f550-gz/variants/README.md) |
+| `px4-f550-gz/worlds/` | `tenis` world for ball-retrieval experiments | [README](px4-f550-gz/worlds/README.md) |
+| `f550_ws/` | ROS 2 workspace: bringup, control, monitor, vision and vendored `px4_msgs` | [README](f550_ws/README.md) |
+| `f550_ws/INSTALL.md` | Dependency installation | [INSTALL](f550_ws/INSTALL.md) |
+| `f550_ws/scripts/` | One-command launchers and YOLO environment setup | [README](f550_ws/scripts/README.md) |
+| `f550_ws/src/f550_bringup/` | Parameterized multi-node launch files | [README](f550_ws/src/f550_bringup/README.md) |
 
 ```text
 ClawDrone/
-|-- README.md                    # this file: overview, map and launch example
-|-- px4-f550-gz/                 # simulation side (what is installed into PX4)
-|   |-- install.sh               # installs models, airframes, meshes and worlds into PX4
+|-- README.md                    # this file: overview, quick start and map
+|-- px4-f550-gz/                 # simulation side (installed into PX4)
+|   |-- install.sh
 |   |-- tools/                   # control-allocation parameter generator
 |   |-- variants/                # one folder per F550 variant
 |   |-- worlds/                  # tennis world
-|   `-- third_party/             # bundled MRS meshes and their license
+|   `-- third_party/             # bundled MRS meshes and licenses
 `-- f550_ws/                     # ROS 2 side
-    |-- INSTALL.md               # dependency installation
-    |-- requirements-vision.txt  # pip requirements for the detector
-    |-- scripts/                 # run_bringup.sh, run_detector.sh, YOLO environment
-    `-- src/                     # f550_bringup, f550_control, f550_monitor, f550_vision, px4_msgs
+    |-- INSTALL.md
+    |-- requirements-vision.txt
+    |-- scripts/                 # run_bringup.sh, run_detector.sh, env setup
+    `-- src/                     # f550_bringup, f550_control, f550_monitor,
+                                 # f550_vision, px4_msgs
 ```
 
-`build/`, `install/` and `log/` are local colcon products and are not
+`build/`, `install/` and `log/` are local `colcon` products and are not
 versioned. `px4_msgs` is vendored source in this repository, not a submodule.
 
-## Variants at a glance
+## Tested versions
 
-Each variant has its own airframe ID and make target, so they can all be
-installed together and selected at launch time. Camera variants list the base
-variant they depend on; `install.sh` installs it automatically.
+- Ubuntu 22.04.5 LTS
+- PX4-Autopilot `95ede794c0` (`v1.18.0-beta1-1084-g95ede794c0`)
+- Gazebo Sim 8.10.0 (Harmonic)
+- ROS 2 Humble
+- Micro-XRCE-DDS Agent `v2.4.2`
+- Vendored `px4_msgs` commit `2e892300d8c20d3c29e198e324a10854b40ab8d3`
 
-| Variant folder | Airframe ID | Make target | Requires | Description |
-|---|---|---|---|---|
-| `variants/f550` | `4050_gz_f550` | `gz_f550` | — | Detailed model: 3D meshes, 2.03 kg, one motor plugin per propeller |
-| `variants/f550_simple` | `4051_gz_f550_simple` | `gz_f550_simple` | — | Simple model: primitive shapes, 1.596 kg, same sensors |
-| `variants/f550_patas` | `4052_gz_f550_patas` | `gz_f550_patas` | — | Detailed model with three landing legs; self-contained meshes |
-| `variants/f550_detailed_mono_cam_down` | `4053_gz_f550_detailed_mono_cam_down` | `gz_f550_detailed_mono_cam_down` | `f550` | Detailed model with a downward-facing camera |
-| `variants/f550_simple_mono_cam_down` | `4054_gz_f550_simple_mono_cam_down` | `gz_f550_simple_mono_cam_down` | `f550_simple` | Simple model with a downward-facing camera |
-| `variants/f550_patas_mono_cam_down` | `4055_gz_f550_patas_mono_cam_down` | `gz_f550_patas_mono_cam_down` | `f550_patas` | Patas model with a downward-facing camera |
+## Quick start
 
-Run `./install.sh --list` from `px4-f550-gz/` to see the same information.
-Use the **folder name** with `--variant` (for example `--variant f550`, not
-`--variant f550_detailed`).
-
-## Quick start (high level)
-
-1. Install the ROS 2, Gazebo bridge and Python dependencies:
+1. Install ROS 2, the Gazebo bridge and Python dependencies:
    [f550_ws/INSTALL.md](f550_ws/INSTALL.md).
 2. Set up PX4-Autopilot and install the models, airframes, meshes and worlds:
-   [px4-f550-gz/README.md](px4-f550-gz/README.md).
-3. Build and source the ROS 2 workspace:
-   [f550_ws/README.md](f550_ws/README.md).
-4. Build the Micro XRCE-DDS Agent **outside** this repository (version
-   `v2.4.2`; exact commands in [f550_ws/README.md](f550_ws/README.md#micro-xrce-dds-agent-external-dependency)).
-5. Launch the ROS 2 nodes with the [one-command bringup](#one-command-ros-2-bringup),
-   or with the terminals below.
+   [px4-f550-gz/README.md](px4-f550-gz/README.md#installation).
+3. Start MicroXRCE-DDS Agent in its own terminal:
+   [agent instructions](f550_ws/README.md#micro-xrce-dds-agent-external-dependency).
+4. Start PX4 SITL with the selected variant in its own terminal:
+   [variant table](#variants).
+5. Start the ROS 2 nodes with `scripts/run_bringup.sh` below.
 
-## One-command ROS 2 bringup
+PX4 and MicroXRCE-DDS Agent are deliberately external. The ROS launcher never
+starts them.
 
-After terminals 1 and 2 (agent and PX4/Gazebo) are running, one command replaces
-terminals 3-5. It builds `f550_bringup` and its dependencies, sources ROS 2 and
-the workspace, starts the selected nodes, and hands over the keyboard to the
-safety arbiter.
+### One-command ROS 2 bringup
+
+From `f550_ws/`, after terminals 2 and 3 are running:
 
 ```sh
-cd ~/ClawDrone/f550_ws
-
-# Without a camera: control + safety + telemetry.
+# No camera: control + safety + telemetry.
 scripts/run_bringup.sh --variant f550
 
-# Without a camera: only safety and telemetry.
+# No camera: only safety and telemetry.
 scripts/run_bringup.sh --variant f550 --no-control
 
-# Camera variant: raw camera viewer, YOLO off by default.
+# Camera variant: raw camera viewer; YOLO is off by default.
 scripts/run_bringup.sh --variant f550_detailed_mono_cam_down
 
 # Camera variant with YOLO annotations in the same viewer.
 scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
 
-# Autonomous mission coordinates (Gazebo ENU for X/Y, PX4 NED for Z).
+# Start directly in the autonomous mission.
 scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
   ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
   drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
 ```
 
-The safety arbiter reads the keyboard:
+The wrapper builds `f550_bringup` and its dependencies with
+`colcon --symlink-install`, sources ROS 2 and the install space, activates
+`~/yolo_env` only when `--detector` is used, and then runs the launch file.
+
+Use `scripts/run_bringup.sh --check` only for a preflight report; a normal call
+always launches. See the [script reference](f550_ws/scripts/README.md#run_bringupsh)
+for all options.
+
+### Control keys
+
+The safety node owns the terminal keyboard, including when it runs inside
+`ros2 launch`:
 
 | Key | Action |
 |---|---|
 | `m` | Switch `offboard` ↔ `ball_retriever` |
-| `e` | Emergency POSCTL command, silence both controllers |
+| `e` | Emergency: silence controllers and send POSCTL to PX4 |
 | `h` | Hold the last known position using `offboard_node` |
 | Arrow keys, `w`, `s`, `c` | Manual flight; force takeover during a mission |
 | `q` | Quit the launch |
 
-Every transition appears in the log and on `/clawdrone/control_events`; the
-current state is latched on `/clawdrone/control_mode`. PX4 and MicroXRCE-DDS
-Agent remain external processes. Full parameter and topic documentation is in
-[f550_ws/src/f550_bringup/README.md](f550_ws/src/f550_bringup/README.md).
+The current state is latched on `/clawdrone/control_mode` and every transition
+is published on `/clawdrone/control_events`. Full details:
+[f550_bringup control arbitration](f550_ws/src/f550_bringup/README.md#control-arbitration).
 
-## Complete launch example (one terminal per process)
+### Quick checks
 
-Run the steps in this order. Terminals 1-3 are the core system; terminals 4-5
-are optional additions for perception and monitoring.
+```sh
+ros2 topic list        # /fmu/in/... and /fmu/out/... while PX4 runs
+colcon list            # f550_bringup, f550_control, f550_monitor, f550_vision, px4_msgs
+```
 
-**Terminal 1 — Micro XRCE-DDS Agent** (built outside this repository):
+## Variants
+
+Install with the **folder name**, not with the airframe ID. Camera variants
+install their base model automatically through their `requires` file.
+
+| Variant folder | Airframe ID | Make target | Requires | Description |
+|---|---|---|---|---|
+| `f550` | `4050_gz_f550` | `gz_f550` | — | Detailed model, 3D meshes |
+| `f550_simple` | `4051_gz_f550_simple` | `gz_f550_simple` | — | Simple primitive-shape model |
+| `f550_patas` | `4052_gz_f550_patas` | `gz_f550_patas` | — | Legged detailed model |
+| `f550_detailed_mono_cam_down` | `4053_gz_f550_detailed_mono_cam_down` | `gz_f550_detailed_mono_cam_down` | `f550` | Detailed model with downward camera |
+| `f550_simple_mono_cam_down` | `4054_gz_f550_simple_mono_cam_down` | `gz_f550_simple_mono_cam_down` | `f550_simple` | Simple model with downward camera |
+| `f550_patas_mono_cam_down` | `4055_gz_f550_patas_mono_cam_down` | `gz_f550_patas_mono_cam_down` | `f550_patas` | Legged model with downward camera |
+
+Run `./install.sh --list` from `px4-f550-gz/` to see the same information.
+
+## Manual alternative (one terminal per process)
+
+The bringup script replaces terminals 3-5. Use these commands only for manual
+debugging or when launching individual packages.
+
+**Terminal 1 — Micro XRCE-DDS Agent:**
 
 ```sh
 source /opt/ros/humble/setup.bash
@@ -138,69 +150,30 @@ MicroXRCEAgent udp4 -p 8888
 
 ```sh
 cd ~/PX4-Autopilot
-make px4_sitl gz_f550                # detailed model
-
-# Other targets:
-# make px4_sitl gz_f550_simple
-# make px4_sitl gz_f550_patas
-# make px4_sitl gz_f550_detailed_mono_cam_down
-# PX4_GZ_WORLD=tenis make px4_sitl gz_f550   # tennis world
+make px4_sitl gz_f550                # or another target from the table above
+# PX4_GZ_WORLD=tenis make px4_sitl gz_f550
 ```
 
-**Terminal 3 — ROS 2 control node:**
+**Terminal 3 — ROS 2 nodes:**
 
 ```sh
 cd ~/ClawDrone/f550_ws
 source /opt/ros/humble/setup.bash
 source install/setup.bash
-ros2 run f550_control offboard_node
-# or: ros2 run f550_control ball_retriever_node
-# or: ros2 run f550_control safety_node
+ros2 launch f550_bringup bringup.launch.py variant:=f550
 ```
 
-For normal use, replace terminals 3-5 with
-[`scripts/run_bringup.sh`](f550_ws/scripts/README.md#run_bringupsh). When running
-the nodes individually as above, start `safety_node` in the same terminal group:
-`offboard_node` and `ball_retriever_node` stay silent until safety publishes a
-control mode.
+Do not run `offboard_node`, `ball_retriever_node` and `safety_node` separately
+for normal use: the two control nodes stay silent until safety publishes a mode.
 
-PX4 SITL starts its uXRCE-DDS client automatically and connects to the agent
-on UDP port `8888`. In the PX4 shell (`pxh>`), `commander arm` and
-`commander takeoff` are available for manual flying; the offboard node arms and
-sets its own mode under arbitration.
-
-**Terminal 4 — camera bridge or YOLO detector** (optional, needs a camera
-variant such as `gz_f550_detailed_mono_cam_down` in terminal 2):
+**Terminal 4 — detector only, with an existing camera launch:**
 
 ```sh
 cd ~/ClawDrone/f550_ws
-source /opt/ros/humble/setup.bash
-source ~/yolo_env/bin/activate
-source install/setup.bash
-ros2 launch f550_vision camera.launch.py
-# or: ros2 launch f550_vision detector.launch.py model_path:=$PWD/models/best.pt
+scripts/run_detector.sh
 ```
 
-For the detector, `scripts/run_detector.sh` replaces the four setup lines and
-the launch with one command; it also checks that the venv has `packaging>=24.2`
-and `ultralytics`, and rebuilds `f550_vision` if its scripts point at the
-system Python:
-
-```sh
-cd ~/ClawDrone/f550_ws
-scripts/run_detector.sh            # --check reports problems without launching
-```
-
-Keep the venv active while launching: `detector.launch.py` uses the active
-venv's Python for the detector node, so `ultralytics` is importable even if the
-workspace was built from another interpreter. Its viewer shows the bounding
-boxes on the camera image. If you launch `camera.launch.py` first and then the
-detector, add `start_camera:=false` to the detector launch (or use
-`run_detector.sh`, which detects the running camera and does it for you): the
-same camera window then switches to the annotated image. Details in
-[f550_ws/src/f550_vision/README.md](f550_ws/src/f550_vision/README.md#which-python-runs-the-detector).
-
-**Terminal 5 — telemetry monitor** (optional):
+**Terminal 5 — telemetry only:**
 
 ```sh
 cd ~/ClawDrone/f550_ws
@@ -209,38 +182,31 @@ source install/setup.bash
 ros2 run f550_monitor telemetry_monitor
 ```
 
-**Quick check** from any sourced ROS 2 terminal:
-
-```sh
-ros2 topic list        # expect /fmu/in/... and /fmu/out/... while PX4 runs
-colcon list            # expect f550_bringup, f550_control, f550_monitor, f550_vision, px4_msgs
-```
-
-See [f550_ws/README.md](f550_ws/README.md) for node parameters and topics, and
-[px4-f550-gz/README.md](px4-f550-gz/README.md) for verification and
-troubleshooting of the simulation.
+PX4 starts its uXRCE-DDS client automatically and connects to UDP port `8888`.
+In the PX4 shell (`pxh>`), `commander arm` and `commander takeoff` remain
+available for manual flying.
 
 ## Compatibility notes
 
 - The local PX4 checkout is `95ede794c0`. The vendored `px4_msgs` snapshot was
   imported from upstream commit `2e892300d8c20d3c29e198e324a10854b40ab8d3`,
   for which upstream indicates PX4 `d354c4e504d9f22096dd6e0172aab0b7a6b44beb`.
-  There is no published `px4_msgs` synchronization commit for the exact local
-  PX4 hash: check message compatibility before updating either side, or use
-  PX4's translation node if the versions differ.
+  No published synchronization commit exists for the exact local PX4 hash:
+  check message compatibility before updating either side, or use PX4's
+  translation node if versions differ.
 - The `f550_patas` variant was statically reviewed against PX4
-  `v1.18.0-beta1-1230-g989a01382b`; that is not a runtime compatibility
-  guarantee. Its README records the checks still pending.
+  `v1.18.0-beta1-1230-g989a01382b`; that is not a runtime guarantee. Its README
+  records the checks still pending.
 - The DDS agent references a retired Fast-DDS branch; the installation pages
   document the `2.12.x` → `v2.12.2` workaround needed for `v2.4.2`.
 
 ## Development status
 
-The current development environment supports PX4 SITL, Gazebo Sim 8, the
-detailed, simple and legged DJI F550 models, their downward-camera variants, a
-tennis world and a ROS 2 Humble installation with control, monitoring and
-vision packages. Further work focuses on developing and testing the vehicle
-control and ball-detection system within this simulation setup.
+The environment supports PX4 SITL, Gazebo Sim 8, the detailed, simple and legged
+F550 models, their downward-camera variants, the tennis world, and a ROS 2
+Humble workspace with control, monitoring, vision and parameterized bringup.
+Further work focuses on flight testing and feeding YOLO detections back into
+the controller.
 
 ## References
 
@@ -252,8 +218,8 @@ control and ball-detection system within this simulation setup.
 
 ## License and credits
 
-The bundled MRS mesh resources are distributed under their BSD-3-Clause
-license, included in `px4-f550-gz/third_party/mrs_robots_description/`. Based
-on the DJI F550 description from the MRS group (CTU in Prague). Refer to the
-license files before redistributing third-party resources. The vendored
-`px4_msgs` tree keeps its own upstream license and documentation.
+Bundled MRS mesh resources are distributed under their BSD-3-Clause license in
+`px4-f550-gz/third_party/mrs_robots_description/`. They are based on the DJI
+F550 description from the MRS group (CTU in Prague). Refer to the license files
+before redistributing third-party resources. The vendored `px4_msgs` tree keeps
+its own upstream license and documentation.

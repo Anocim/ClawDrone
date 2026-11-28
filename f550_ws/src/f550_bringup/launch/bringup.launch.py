@@ -110,6 +110,7 @@ def _launch_setup(context):
                 'joy_deadzone': _float_param('joy_deadzone'),
             }],
             output='screen',
+            on_exit=Shutdown(),
         ))
 
     if _value(context, 'telemetry') == 'true':

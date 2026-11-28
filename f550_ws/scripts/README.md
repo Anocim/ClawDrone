@@ -9,7 +9,7 @@
 
 PX4 SITL, Gazebo and MicroXRCE-DDS Agent are external to these scripts and must
 already be running. See the
-[repository README](../../README.md#complete-launch-example-one-terminal-per-process).
+[repository README](../../README.md#manual-alternative-one-terminal-per-process).
 
 ## `run_bringup.sh`
 

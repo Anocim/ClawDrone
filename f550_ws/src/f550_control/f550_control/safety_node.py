@@ -53,6 +53,8 @@ class SafetyNode(Node):
         self._arbiter = ControlArbiter(initial_mode)
         self._hold_position = None
         self._shutdown_requested = threading.Event()
+        self._keyboard_stream = None
+        self._owns_keyboard_stream = False
 
         latched = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
@@ -113,28 +115,56 @@ class SafetyNode(Node):
             self.get_logger().info('Quit requested from the keyboard')
             rclpy.shutdown()
 
+    def _open_keyboard(self):
+        """
+        Return a terminal stream for keyboard input.
+
+        ROS 2 launch does not pass the parent terminal's stdin to child
+        processes, so ``sys.stdin`` is usually a pipe here. The controlling
+        terminal is still reachable through ``/dev/tty`` in a real terminal
+        session, which is what the launcher uses.
+        """
+        if sys.stdin.isatty():
+            return sys.stdin
+        try:
+            stream = open('/dev/tty', 'r', buffering=1)
+        except OSError:
+            self.get_logger().warning(
+                'No interactive terminal: keyboard control is disabled')
+            return None
+        if not stream.isatty():
+            stream.close()
+            self.get_logger().warning(
+                '/dev/tty is not a terminal: keyboard control is disabled')
+            return None
+        self._owns_keyboard_stream = True
+        return stream
+
     def _keyboard_loop(self):
         """Read single keys and translate them into arbiter transitions."""
         time.sleep(1.0)
-        if not sys.stdin.isatty():
-            self.get_logger().warning(
-                'No interactive terminal: keyboard control is disabled')
+        stream = self._open_keyboard()
+        if stream is None:
             return
+        self._keyboard_stream = stream
         self._print_help()
-        settings = termios.tcgetattr(sys.stdin)
+        descriptor = stream.fileno()
+        settings = termios.tcgetattr(descriptor)
         try:
-            tty.setcbreak(sys.stdin.fileno())
+            tty.setcbreak(descriptor)
             while rclpy.ok() and not self._shutdown_requested.is_set():
-                key = sys.stdin.read(1)
+                key = stream.read(1)
                 if not key:
                     continue
                 if key == '\x1b':
-                    key += sys.stdin.read(2)
+                    key += stream.read(2)
                 self._on_key(key)
         except (termios.error, OSError, ValueError) as error:
             self.get_logger().warning(f'Keyboard reader stopped: {error}')
         finally:
-            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, settings)
+            termios.tcsetattr(descriptor, termios.TCSADRAIN, settings)
+            if self._owns_keyboard_stream:
+                stream.close()
 
     def _print_help(self):
         """Print the available keys once at startup."""
@@ -199,12 +229,18 @@ class SafetyNode(Node):
 
     def _read_coordinates(self):
         """Prompt for exact coordinates while temporarily leaving cbreak."""
-        settings = termios.tcgetattr(sys.stdin)
+        stream = self._keyboard_stream or sys.stdin
+        descriptor = stream.fileno()
+        settings = termios.tcgetattr(descriptor)
+        print('\nEnter X Y Z for the offboard target: ', end='', flush=True)
         try:
-            termios.tcsetattr(sys.stdin, termios.TCSADRAIN, settings)
-            value = input('Enter X Y Z for the offboard target: ')
+            termios.tcsetattr(descriptor, termios.TCSADRAIN, settings)
+            value = stream.readline()
         finally:
-            tty.setcbreak(sys.stdin.fileno())
+            tty.setcbreak(descriptor)
+        if not value:
+            self.get_logger().warning('Coordinate input closed')
+            return None
         try:
             coords = [float(item) for item in value.split()]
         except ValueError:

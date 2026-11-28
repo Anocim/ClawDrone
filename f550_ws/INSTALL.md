@@ -2,7 +2,7 @@
 
 Dependencies come from four places. Each one has its own mechanism, so each
 one is listed where its tool expects it. See the
-[repository README](../README.md#complete-launch-example-one-terminal-per-process)
+[repository README](../README.md#manual-alternative-one-terminal-per-process)
 for the complete launch example once everything is installed.
 
 | What | Where it is declared | Installed with |

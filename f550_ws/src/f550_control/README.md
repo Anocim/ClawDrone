@@ -30,6 +30,10 @@ without PX4 or Gazebo.
 | `emergency` | none | `VEHICLE_CMD_DO_SET_MODE` → POSCTL (`param1=1.0`, `param2=3.0`) |
 | `emergency_hold` | `offboard_node` | None; setpoint is the last valid `/fmu/out/vehicle_local_position` |
 
+ROS 2 launch does not pass the parent terminal to child processes, so the
+safety node opens `/dev/tty` explicitly. The keys therefore work inside
+`ros2 launch` whenever a controlling terminal exists.
+
 The safety node handles these keys:
 
 | Key | Action |
@@ -135,7 +139,7 @@ ros2 launch f550_bringup bringup.launch.py control:=true safety:=true
 The safety node needs an interactive terminal for `m`, `e`, `h` and the flight
 keys. With `keyboard:=false` it still listens to `/emergency_override`,
 `/clawdrone/manual_activity` and the optional Joy topic. See the
-[complete launch example](../../../README.md#complete-launch-example-one-terminal-per-process)
+[complete launch example](../../../README.md#manual-alternative-one-terminal-per-process)
 for the full external process sequence.
 
 ## Tests

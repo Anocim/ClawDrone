@@ -1,42 +1,30 @@
 # f550_bringup
 
-Parameterized ROS 2 launch files that start the F550 control, safety, telemetry,
-camera and optional YOLO detector nodes in one command. PX4 SITL, Gazebo Sim and
-MicroXRCE-DDS Agent are **not** started here: launch them first in their own
-terminals as described in the [repository README](../../../README.md).
+Parameterized ROS 2 launch files for the F550. One command selects the model
+variant and starts the desired control, safety, telemetry, camera and YOLO
+detector nodes.
 
-The package answers three questions in one place:
-
-1. Which model variant is running (with or without a downward camera).
-2. Which nodes should be active (control, safety, telemetry, viewer, detector).
-3. Which control node owns `/fmu/in/...` at any moment.
+PX4 SITL, Gazebo Sim and MicroXRCE-DDS Agent are **external** and must already
+be running; see the [repository quick start](../../../README.md#quick-start).
 
 ## Contents
 
-| File | Purpose |
+| Section | What it answers |
 |---|---|
-| `launch/bringup.launch.py` | Full parameterized launch; validates combinations and builds the node list |
-| `launch/no_camera.launch.py` | Preset for `f550`, `f550_simple` and `f550_patas` |
-| `launch/with_camera.launch.py` | Preset for the `*_mono_cam_down` variants |
-| `f550_bringup/variants.py` | Variant classification (camera or no camera) |
-| `f550_bringup/launch_args.py` | Shared launch argument declarations |
-| `test/test_variants.py` | Pure tests for the variant helpers |
-| `test/test_lint.py` | Flake8 and PEP 257 checks |
-
-## Requirements
-
-- ROS 2 Humble and a built workspace (`colcon build --symlink-install`).
-- PX4 SITL already running with the matching variant in Gazebo.
-- MicroXRCE-DDS Agent already listening on UDP `8888`.
-- For `detector:=true`: the `~/yolo_env` virtual environment, `ultralytics`,
-  `packaging>=24.2`, and a YOLO `.pt` weights file.
-- A real terminal for the safety node keyboard. If the launch is started from a
-  non-interactive process, pass `keyboard:=false`.
+| [Quick start](#quick-start) | Which command to run for each scenario |
+| [Node matrix](#node-matrix) | Which nodes appear for each variant and flag |
+| [Launch files](#launch-files) | What each launch file does |
+| [Parameters](#parameters) | All arguments, grouped by purpose |
+| [Control arbitration](#control-arbitration) | Who publishes PX4 commands and how keys work |
+| [Topics](#topics) | ROS interfaces created by the launch |
+| [Verification](#verification) | Static and runtime checks |
+| [Limitations](#limitations) | Known safety and mission constraints |
 
 ## Quick start
 
-From `f550_ws/`. The wrapper builds the workspace, sources ROS 2 and the install
-space, activates the YOLO venv only when needed, and then runs the launch file.
+From `f550_ws/`. The wrapper builds the workspace, sources ROS 2 and
+`install/setup.bash`, activates `~/yolo_env` only with `--detector`, and then
+launches. A normal call always launches; `--check` is only a preflight report.
 
 ```bash
 # No camera: control + safety + telemetry.
@@ -45,24 +33,20 @@ scripts/run_bringup.sh --variant f550
 # No camera: safety + telemetry only.
 scripts/run_bringup.sh --variant f550 --no-control
 
-# Camera variant: control + safety + telemetry + raw camera viewer.
+# Camera variant: raw camera viewer, YOLO off by default.
 scripts/run_bringup.sh --variant f550_detailed_mono_cam_down
 
-# Camera variant plus YOLO annotations in the same viewer.
+# Camera variant with YOLO annotations in the same viewer.
 scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
 
-# Autonomous mission with explicit ENU ball/drop coordinates.
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
-  --initial-mode ball_retriever \
+# Autonomous mission with explicit coordinates.
+scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
   ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
   drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
-
-# Only check the environment; do not build or launch.
-scripts/run_bringup.sh --check --variant f550 --detector
 ```
 
-The equivalent direct launch command, after building and sourcing manually, is:
+Direct launch, after building and sourcing manually:
 
 ```bash
 ros2 launch f550_bringup bringup.launch.py \
@@ -70,52 +54,66 @@ ros2 launch f550_bringup bringup.launch.py \
   model_path:="$PWD/models/best.pt"
 ```
 
+## Node matrix
+
+| Scenario | Control nodes | Safety | Telemetry | Camera bridge + viewer | YOLO |
+|---|---|---|---|---|---|
+| `f550`, `f550_simple`, `f550_patas` | yes | yes | yes | no | no |
+| Same with `--no-control` | no | yes | yes | no | no |
+| `*_mono_cam_down` | yes | yes | yes | yes | no |
+| `*_mono_cam_down --detector` | yes | yes | yes | yes | yes |
+
+Control is started as a pair: `offboard_node` and `ball_retriever_node` are
+both launched, but only the node selected by safety publishes. `control:=false`
+removes both. `safety:=true` is required when control is enabled.
+
 ## Launch files
 
-### `bringup.launch.py`
+| File | Role |
+|---|---|
+| `bringup.launch.py` | Main entry point. Validates arguments, then creates the selected actions |
+| `no_camera.launch.py` | Preset that forces `camera:=false` and `detector:=false` |
+| `with_camera.launch.py` | Preset that forces `camera:=true` and defaults to `f550_detailed_mono_cam_down` |
 
-The main entry point. It declares every argument once and uses an
-`OpaqueFunction` to validate the combination before creating actions. Invalid
-combinations log an `ERROR:` message and shut down cleanly instead of starting
-half of the stack.
-
-The camera launch from `f550_vision` is included when `camera:=true`. The
-detector launch is included with `start_camera:=false` when `detector:=true`, so
-there is only one `parameter_bridge` and one viewer. The viewer subscribes to
-both `/camera_down/image_raw` and `/camera_down/image_annotated`; it shows
-bounding boxes whenever annotated frames are fresh and falls back to the raw
-image after `1.0 s`. Therefore it does not matter whether the detector is
-started before or after the camera.
-
-### `no_camera.launch.py`
-
-Preset that forces `camera:=false` and `detector:=false`. Useful for `f550`,
-`f550_simple` and `f550_patas`. All other arguments still apply.
-
-### `with_camera.launch.py`
-
-Preset that forces `camera:=true` and defaults `variant` to
-`f550_detailed_mono_cam_down`. YOLO remains off unless `detector:=true` is
-passed. Use it with `f550_simple_mono_cam_down` or `f550_patas_mono_cam_down` by
-overriding `variant`.
+`bringup.launch.py` includes `f550_vision/camera.launch.py` once when a camera
+is present. With `detector:=true` it includes `detector.launch.py` using
+`start_camera:=false`, so there is only one bridge and one viewer. The viewer
+subscribes to both raw and annotated topics and switches to annotated frames
+while they are fresh; it falls back to raw after `1.0 s`. Launch order therefore
+does not affect where the boxes are displayed.
 
 ## Parameters
 
+All arguments can be used with any launch file. `run_bringup.sh` options such as
+`--variant`, `--detector` and `--initial-mode` are shortcuts for these names.
+
+### Node selection
+
 | Argument | Default | Meaning |
 |---|---|---|
-| `variant` | `f550` | Installed variant folder: `f550`, `f550_simple`, `f550_patas` or a `*_mono_cam_down` variant |
+| `variant` | `f550` | `f550`, `f550_simple`, `f550_patas` or a `*_mono_cam_down` variant |
 | `camera` | `auto` | `auto` derives camera support from `variant`; `true`/`false` override it |
-| `control` | `true` | Start `offboard_node` and `ball_retriever_node` |
-| `safety` | `true` | Start the arbitration node; required when `control:=true` |
-| `telemetry` | `true` | Start the read-only `telemetry_monitor` |
-| `initial_mode` | `offboard` | Initial arbiter mode: `offboard`, `ball_retriever`, `emergency`, `emergency_hold` |
-| `keyboard` | `true` | Let the safety node read the terminal keyboard |
-| `joy_topic` | `''` | Optional `sensor_msgs/msg/Joy` topic for a future RC bridge |
+| `control` | `true` | Start both control nodes |
+| `safety` | `true` | Start arbitration; required with `control:=true` |
+| `telemetry` | `true` | Start the read-only telemetry monitor |
+| `initial_mode` | `offboard` | `offboard`, `ball_retriever`, `emergency` or `emergency_hold` |
+| `keyboard` | `true` | Allow the safety node to read the controlling terminal |
+| `joy_topic` | `''` | Optional `sensor_msgs/msg/Joy` topic for future RC takeover |
 | `joy_deadzone` | `0.2` | Axis threshold that counts as manual joystick input |
+
+### Mission coordinates
+
+| Argument | Default | Meaning |
+|---|---|---|
 | `ball_x`, `ball_y` | `0.0` | Ball position in Gazebo world ENU coordinates (East, North) |
 | `ball_z` | `0.0` | Ball height in PX4 NED coordinates (positive down) |
 | `drop_x`, `drop_y` | `0.0` | Drop-off position in Gazebo world ENU coordinates |
 | `drop_z` | `0.0` | Drop-off height in PX4 NED coordinates |
+
+### Camera and detector
+
+| Argument | Default | Meaning |
+|---|---|---|
 | `world` | `tenis` | Gazebo world name |
 | `model` | `''` | Spawned Gazebo model; empty becomes `<variant>_0` |
 | `link` | `camera_link` | Link holding the downward camera |
@@ -125,7 +123,7 @@ overriding `variant`.
 | `viewer` | `true` | Start `camera_viewer` when there is a camera |
 | `show_window` | `true` | Open the OpenCV window; `false` keeps FPS logging only |
 | `detector` | `false` | Start YOLO and publish annotated frames |
-| `model_path` | `''` | Absolute path to YOLO weights; required when `detector:=true` |
+| `model_path` | `''` | Absolute path to YOLO weights; required with `detector:=true` |
 | `conf_threshold` | `0.4` | Minimum detector confidence |
 | `target_labels` | `''` | Comma-separated class names; empty keeps every class |
 | `max_rate_hz` | `5.0` | Maximum detector publication rate |
@@ -134,68 +132,67 @@ overriding `variant`.
 
 ## Control arbitration
 
-The safety node is the only process that reads the keyboard and the only source
-of `/clawdrone/control_mode`. Both control nodes subscribe to that latched topic
-and publish PX4 commands only when selected. This prevents them from fighting
-over `/fmu/in/offboard_control_mode`, `/fmu/in/trajectory_setpoint` and
-`/fmu/in/vehicle_command`.
+Safety is the only node that reads the keyboard and the only source of
+`/clawdrone/control_mode`. Both control nodes subscribe to the latched mode and
+publish only when selected. They never compete for `/fmu/in/...`.
 
 | State | Active publisher | PX4 action from safety |
 |---|---|---|
 | `offboard` | `offboard_node` | None; offboard requests OFFBOARD and arms |
 | `ball_retriever` | `ball_retriever_node` | None; the mission requests OFFBOARD and arms |
 | `emergency` | none | `VEHICLE_CMD_DO_SET_MODE` → POSCTL (`param2=3.0`) |
-| `emergency_hold` | `offboard_node` | None; offboard publishes the captured position |
+| `emergency_hold` | `offboard_node` | None; setpoint is the captured local position |
 
-### Keys handled by the safety node
+### Keys
+
+ROS 2 launch does not pass the parent terminal to child processes, so the safety
+node opens the controlling terminal through `/dev/tty`. The keys work with
+`ros2 launch` as well as with `ros2 run`.
 
 | Key | Action |
 |---|---|
-| `m` | Toggle `offboard` ↔ `ball_retriever`; from an emergency state, return to `offboard` |
-| `e` | Emergency: silence both controllers and send POSCTL to PX4 |
-| `h` | Hold: capture the latest PX4 local position and freeze there with `offboard_node` |
-| Arrow keys, `w`, `s` | Manual flight steps; during a mission they force takeover to `offboard` first |
-| `c` | Ask for an exact `X Y Z` target and forward it to `offboard_node` |
+| `m` | Toggle `offboard` ↔ `ball_retriever`; from an emergency state return to `offboard` |
+| `e` | Silence both controllers and send POSCTL to PX4 |
+| `h` | Capture the current position and freeze there with `offboard_node` |
+| Arrow keys / `w` / `s` | One 0.5 m step; during a mission they force takeover to `offboard` first |
+| `c` | Prompt for an exact `X Y Z` offboard target |
 | `q` | Shut the launch down |
 
-Every transition is written to the ROS log and published as text on
-`/clawdrone/control_events`. The current state is latched on
-`/clawdrone/control_mode`:
+### Manual takeover
+
+`/clawdrone/manual_activity` is the generic manual-input signal. Any `true`
+value during `ball_retriever` switches to `offboard` before the command is
+applied. The keyboard already publishes it. A future RC bridge can publish to
+the same topic, or `joy_topic` can be set so safety reads `sensor_msgs/msg/Joy`
+directly. Any axis beyond `joy_deadzone` or any pressed button triggers takeover.
+
+Returning to `ball_retriever` after a takeover **restarts** the mission: climb
+to `z = -5.0` NED, fly to the ball coordinates, then begin a fresh pickup
+cycle. It does not resume the interrupted step.
+
+## Topics
+
+| Topic | Type | Notes |
+|---|---|---|
+| `/clawdrone/control_mode` | `std_msgs/msg/String` | Latched active mode |
+| `/clawdrone/control_events` | `std_msgs/msg/String` | Human-readable transition trail |
+| `/clawdrone/manual_cmd` | `std_msgs/msg/String` | `x+`, `x-`, `y+`, `y-`, `z-`, `z+`, `coord X Y Z` |
+| `/clawdrone/manual_activity` | `std_msgs/msg/Bool` | Manual-input signal, including Joy bridge |
+| `/clawdrone/hold_position` | `std_msgs/msg/Float32MultiArray` | Latched captured position for `emergency_hold` |
+| `/emergency_override` | `std_msgs/msg/Bool` | Legacy emergency topic; `true` behaves like `e` |
+| `/camera_down/image_raw` | `sensor_msgs/msg/Image` | Gazebo camera bridge |
+| `/camera_down/image_annotated` | `sensor_msgs/msg/Image` | YOLO output with bounding boxes |
+
+Inspect arbitration from another sourced terminal:
 
 ```bash
 ros2 topic echo /clawdrone/control_mode
 ros2 topic echo /clawdrone/control_events
 ```
 
-### Automatic manual takeover
-
-`/clawdrone/manual_activity` (`std_msgs/msg/Bool`) is the generic signal for
-manual input. Any `true` value while in `ball_retriever` switches to `offboard`
-before applying the command. The keyboard already publishes it. A future RC
-bridge can publish to the same topic, or configure `joy_topic` so the safety
-node listens to `sensor_msgs/msg/Joy` directly. Any axis beyond `joy_deadzone`
-or any pressed button produces the same takeover.
-
-When the mission is selected again after a takeover, it **restarts**: it first
-climbs to transit altitude (`z = -5.0` NED), then flies to the ball coordinates
-and begins a fresh pickup cycle. It does not resume the interrupted step.
-
-## Topics created by the launch
-
-| Topic | Type | Notes |
-|---|---|---|
-| `/clawdrone/control_mode` | `std_msgs/msg/String` | Latched active mode |
-| `/clawdrone/control_events` | `std_msgs/msg/String` | Human-readable transition trail |
-| `/clawdrone/manual_cmd` | `std_msgs/msg/String` | Flight tokens: `x+`, `x-`, `y+`, `y-`, `z-`, `z+`, `coord X Y Z` |
-| `/clawdrone/manual_activity` | `std_msgs/msg/Bool` | Manual-input signal, including Joy bridge |
-| `/clawdrone/hold_position` | `std_msgs/msg/Float32MultiArray` | Latched captured position for `emergency_hold` |
-| `/emergency_override` | `std_msgs/msg/Bool` | Legacy emergency topic; `true` behaves like `e` |
-| `/camera_down/image_raw` | `sensor_msgs/msg/Image` | Gazebo camera bridge |
-| `/camera_down/image_annotated` | `sensor_msgs/msg/Image` | YOLO output, when `--detector` is used |
-
 ## Verification
 
-Static checks (no simulator required):
+Static checks, no simulator required:
 
 ```bash
 cd f550_ws
@@ -208,33 +205,30 @@ python3 -m pytest src/f550_bringup/test src/f550_control/test/test_control_mode.
 Runtime smoke test, with PX4 and the agent already running:
 
 ```bash
-source install/setup.bash
 ros2 launch f550_bringup no_camera.launch.py
 ros2 node list
-# Expect /offboard_hybrid_control, /ball_retriever_node, /safety_node and
-# /telemetry_monitor. Press m, e and h and watch /clawdrone/control_events.
 ```
 
-For a camera variant, use `ros2 launch f550_bringup with_camera.launch.py` and
-check that `/camera_down/image_raw` exists. Add `detector:=true model_path:=/...`
-to see bounding boxes in the same viewer.
+Expect `/offboard_hybrid_control`, `/ball_retriever_node`, `/safety_node` and
+`/telemetry_monitor_node`. Press `m`, `e` and `h`, then watch
+`/clawdrone/control_events`.
 
-## Known limitations
+## Limitations
 
-- `e` and `/emergency_override` change PX4 to POSCTL; they do not guarantee a
-  hover without a manual RC source. Use `h` for a deterministic position hold
-  based on the last local-position estimate.
-- `emergency_hold` is intentionally implemented by reusing `offboard_node` as a
-  temporary holder. It is temporary logic, not a dedicated hold node.
-- The offboard node stays silent until safety publishes a mode. Running it
-  alone without `safety_node` no longer arms the vehicle.
-- Pickup and drop-off are still timed pauses without sensor confirmation.
-- No balls are detected by the mission node; YOLO annotations are only shown in
-  the camera viewer and are not fed back to the controller yet.
+- `e` and `/emergency_override` select POSCTL; they do not guarantee a hover
+  without a manual RC source. Use `h` for a deterministic position hold based
+  on the last local-position estimate.
+- `emergency_hold` reuses `offboard_node` as a temporary holder, not a dedicated
+  node.
+- Control nodes stay silent until safety publishes a mode. Running one alone no
+  longer arms the vehicle.
+- Pickup and drop-off are timed pauses without sensor confirmation.
+- YOLO annotations are shown in the camera viewer but are not fed back to the
+  mission controller yet.
 
 ## See also
 
-- [`f550_control` README](../f550_control/README.md) — arbitration details and parameters.
+- [`f550_control` README](../f550_control/README.md) — node parameters and arbitration details.
 - [`f550_vision` README](../f550_vision/README.md) — camera, viewer and detector options.
 - [Helper scripts README](../../scripts/README.md) — `run_bringup.sh` and `run_detector.sh`.
 - [World coordinate conventions](../../../px4-f550-gz/worlds/README.md#coordinate-frames).

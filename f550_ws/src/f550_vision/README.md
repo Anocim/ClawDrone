@@ -10,7 +10,7 @@ Pure logic lives apart from ROS so it can be tested without a simulator:
 them to ROS. Images are converted with NumPy instead of `cv_bridge`, because
 `cv_bridge` on Humble breaks when pip installs NumPy 2.
 
-See the [complete launch example](../../../README.md#complete-launch-example-one-terminal-per-process)
+See the [complete launch example](../../../README.md#manual-alternative-one-terminal-per-process)
 for where this package fits in a full session. For a combined session, use
 [`f550_bringup`](../f550_bringup/README.md): it includes these camera launch
 files once and enables YOLO only with `detector:=true` / `--detector`.

@@ -80,7 +80,7 @@ ensure_detector_env() {
     local shebang
     shebang="$(head -n 1 "$node")"
     if [ "$shebang" != "#!$venv_python" ]; then
-      echo "MISSING: $node uses $shebang instead of #!$venv_python"
+      echo "NOTE: $node uses $shebang; detector.launch.py runs $venv_python when VIRTUAL_ENV is active"
       if [ "$check_only" -eq 0 ] && [ "$skip_build" -eq 0 ]; then
         echo "--> Rebuilding f550_vision with $venv_python"
         (cd "$workspace" && "$python" -m colcon build --symlink-install --packages-select f550_vision) || return 1

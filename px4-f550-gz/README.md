@@ -6,7 +6,7 @@ PX4-Autopilot checkout.
 
 This is the **simulation side** of the project. For the ROS 2 side, see
 [`f550_ws/README.md`](../f550_ws/README.md); for the complete launch example,
-see the [repository README](../README.md#complete-launch-example-one-terminal-per-process).
+see the [repository README](../README.md#manual-alternative-one-terminal-per-process).
 
 > **Tested with:**
 > - Ubuntu 22.04.5 LTS
