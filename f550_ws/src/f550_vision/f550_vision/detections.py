@@ -33,7 +33,8 @@ def _label_for(names, class_id):
 
 
 def build_detections(xywh, scores, class_ids, names, labels=frozenset()):
-    """Build detections from center/size boxes, scores and class ids.
+    """
+    Build detections from center/size boxes, scores and class ids.
 
     Detections whose label is not in ``labels`` are dropped unless ``labels``
     is empty. The result is sorted from the highest to the lowest score.

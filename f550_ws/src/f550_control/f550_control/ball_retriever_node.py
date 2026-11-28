@@ -1,17 +1,15 @@
+"""
+Timed ball-retrieval mission node for the F550.
+
+Ball and drop-off positions are ROS parameters, so the node never blocks on
+terminal input when it is started from a launch file.  It publishes PX4
+commands only while the safety arbiter selects ``ball_retriever``.  Returning
+to that mode restarts the mission from a climb to transit altitude.
+"""
+
 import math
-import queue
-import sys
-import threading
 import time
 
-import rclpy
-from rclpy.node import Node
-from rclpy.qos import (
-    DurabilityPolicy,
-    HistoryPolicy,
-    QoSProfile,
-    ReliabilityPolicy,
-)
 from px4_msgs.msg import (
     OffboardControlMode,
     TrajectorySetpoint,
@@ -21,10 +19,25 @@ from px4_msgs.msg import (
     VehicleOdometry,
     VehicleStatus,
 )
+from rcl_interfaces.msg import ParameterDescriptor
+import rclpy
+from rclpy.node import Node
+from rclpy.qos import (
+    DurabilityPolicy,
+    HistoryPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+)
+from std_msgs.msg import String
+
+from f550_control.control_mode import BALL_RETRIEVER
 
 
 class BallRetrieverNode(Node):
+    """Fly a timed pickup and drop-off mission under arbiter control."""
+
     TIMER_PERIOD = 0.1
+    TRANSIT_Z = -5.0
     HORIZONTAL_SPEED = 0.6  # m/s
     VERTICAL_SPEED = 0.25  # m/s
     XY_TOLERANCE = 0.3  # m
@@ -32,8 +45,14 @@ class BallRetrieverNode(Node):
     PICKUP_PAUSE_TICKS = 50  # 5 seconds at 10 Hz
     DROP_PAUSE_TICKS = 50
 
-    def __init__(self, ball_coords, drop_coords):
+    def __init__(self):
+        """Declare mission parameters, create I/O and wait for arbitration."""
         super().__init__('ball_retriever_node')
+        read_only = ParameterDescriptor(read_only=True)
+        values = {}
+        for name in ('ball_x', 'ball_y', 'ball_z',
+                     'drop_x', 'drop_y', 'drop_z'):
+            values[name] = self.declare_parameter(name, 0.0, read_only).value
 
         self.publisher_offboard_mode = self.create_publisher(
             OffboardControlMode, '/fmu/in/offboard_control_mode', 10)
@@ -48,39 +67,38 @@ class BallRetrieverNode(Node):
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
         )
+        latched = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.RELIABLE,
+            durability=DurabilityPolicy.TRANSIENT_LOCAL,
+        )
+        self.create_subscription(
+            String, '/clawdrone/control_mode', self._on_control_mode, latched)
         self.position_subscriptions = [
             self.create_subscription(
-                VehicleLocalPosition,
-                topic,
-                self.position_callback,
-                px4_qos,
-            )
+                VehicleLocalPosition, topic, self.position_callback, px4_qos)
             for topic in (
                 '/fmu/out/vehicle_local_position',
                 '/fmu/out/vehicle_local_position_v1',
             )
         ]
         self.odometry_subscription = self.create_subscription(
-            VehicleOdometry,
-            '/fmu/out/vehicle_odometry',
-            self.odometry_callback,
-            px4_qos,
-        )
+            VehicleOdometry, '/fmu/out/vehicle_odometry',
+            self.odometry_callback, px4_qos)
         self.land_subscription = self.create_subscription(
-            VehicleLandDetected,
-            '/fmu/out/vehicle_land_detected',
-            self.land_callback,
-            px4_qos,
-        )
+            VehicleLandDetected, '/fmu/out/vehicle_land_detected',
+            self.land_callback, px4_qos)
         self.status_subscription = self.create_subscription(
-            VehicleStatus,
-            '/fmu/out/vehicle_status',
-            self.status_callback,
-            px4_qos,
-        )
+            VehicleStatus, '/fmu/out/vehicle_status',
+            self.status_callback, px4_qos)
 
+        # Gazebo world coordinates are ENU; PX4 setpoints are NED, so X/Y swap.
+        self.ball_coords = [values['ball_y'], values['ball_x'], values['ball_z']]
+        self.drop_coords = [values['drop_y'], values['drop_x'], values['drop_z']]
         self.current_pos = [0.0, 0.0, 0.0]
         self.commanded_position = [0.0, 0.0, 0.0]
+        self.target_position = list(self.current_pos)
         self.position_received = False
         self.position_wait_counter = 0
         self.armed = None
@@ -88,37 +106,61 @@ class BallRetrieverNode(Node):
         self.nav_state = None
         self.landed = False
         self.has_taken_off = False
-
-        self.ball_coords = ball_coords
-        self.drop_coords = drop_coords
-        self.target_position = [0.0, 0.0, -5.0]
-        self.state = 'TAKEOFF'
+        self.state = 'IDLE'
+        self.active = False
         self.wait_counter = 0
         self.counter = 0
         self.landing_counter = 0
         self.disarm_counter = 0
         self.last_setpoint_update = time.monotonic()
-
-        self.mission_queue = queue.Queue()
-        self.new_mission_event = threading.Event()
-
         self.timer = self.create_timer(self.TIMER_PERIOD, self.timer_callback)
         self.get_logger().info(
-            'Misión iniciada. Setpoints limitados a 0.6 m/s en horizontal '
-            'y 0.25 m/s en vertical.')
+            f'Mission ready. Ball={self.ball_coords}, drop={self.drop_coords}. '
+            'Waiting for ball_retriever mode.')
+
+    def _on_control_mode(self, msg):
+        """Start or pause the mission when arbitration changes."""
+        if msg.data == BALL_RETRIEVER:
+            if not self.active:
+                self.active = True
+                self.restart_mission()
+            return
+        if self.active:
+            self.active = False
+            self.get_logger().info(
+                f'Mission paused: control mode changed to {msg.data}')
+
+    def restart_mission(self):
+        """Restart from a climb, then fly to the ball coordinates."""
+        self.state = 'CLIMB'
+        self.target_position = [
+            self.current_pos[0], self.current_pos[1], self.TRANSIT_Z]
+        self.commanded_position = list(self.current_pos)
+        self.counter = 0
+        self.wait_counter = 0
+        self.has_taken_off = not self.landed
+        self.landing_counter = 0
+        self.disarm_counter = 0
+        self.last_setpoint_update = time.monotonic()
+        self.get_logger().info(
+            'Mission restarted. Climbing to transit altitude before '
+            'heading to the ball.')
 
     def update_position(self, x, y, z, source):
+        """Store the latest valid PX4 position."""
         self.current_pos = [x, y, z]
         if not self.position_received:
             self.get_logger().info(
-                f'Posición PX4 recibida ({source}): '
+                f'PX4 position received ({source}): '
                 f'[{x:.2f}, {y:.2f}, {z:.2f}] m')
         self.position_received = True
 
     def position_callback(self, msg):
+        """Handle a local-position message."""
         self.update_position(msg.x, msg.y, msg.z, 'vehicle_local_position')
 
     def odometry_callback(self, msg):
+        """Handle NED odometry when local position is unavailable."""
         if msg.pose_frame != VehicleOdometry.POSE_FRAME_NED:
             return
         if not all(math.isfinite(value) for value in msg.position):
@@ -126,53 +168,54 @@ class BallRetrieverNode(Node):
         self.update_position(*msg.position, 'vehicle_odometry')
 
     def land_callback(self, msg):
+        """Track landing detection."""
         self.landed = msg.landed
         if not msg.landed:
             self.has_taken_off = True
 
     def status_callback(self, msg):
+        """Track arming and PX4 navigation state."""
         self.armed = msg.arming_state == VehicleStatus.ARMING_STATE_ARMED
         self.status_received = True
         self.nav_state = msg.nav_state
 
     def distance_to_target(self):
-        dx = self.current_pos[0] - self.target_position[0]
-        dy = self.current_pos[1] - self.target_position[1]
-        dz = self.current_pos[2] - self.target_position[2]
-        return math.sqrt(dx * dx + dy * dy + dz * dz)
+        """Return the Euclidean distance to the current target."""
+        return math.dist(self.current_pos, self.target_position)
 
     def target_reached(self):
+        """Return whether the vehicle is inside X/Y and Z tolerances."""
         dx = self.current_pos[0] - self.target_position[0]
         dy = self.current_pos[1] - self.target_position[1]
         dz = self.current_pos[2] - self.target_position[2]
         return (math.hypot(dx, dy) <= self.XY_TOLERANCE
                 and abs(dz) <= self.Z_TOLERANCE)
 
+    def timestamp_us(self):
+        """Return the ROS clock in microseconds for PX4 message fields."""
+        return int(self.get_clock().now().nanoseconds / 1000)
+
     def publish_offboard_mode(self):
+        """Publish the position-control OFFBOARD mode message."""
         msg = OffboardControlMode()
         msg.position = True
-        msg.velocity = False
-        msg.acceleration = False
-        msg.attitude = False
-        msg.body_rate = False
         msg.timestamp = self.timestamp_us()
         self.publisher_offboard_mode.publish(msg)
 
     def publish_trajectory(self):
+        """Publish the smoothed setpoint."""
         msg = TrajectorySetpoint()
         msg.position = self.commanded_position
         msg.yaw = 0.0
         msg.timestamp = self.timestamp_us()
         self.publisher_trajectory.publish(msg)
 
-    def timestamp_us(self):
-        return int(self.get_clock().now().nanoseconds / 1000)
-
     def publish_vehicle_command(self, command, param1=0.0, param2=0.0):
+        """Publish one PX4 vehicle command."""
         msg = VehicleCommand()
+        msg.command = command
         msg.param1 = param1
         msg.param2 = param2
-        msg.command = command
         msg.target_system = 1
         msg.target_component = 1
         msg.source_system = 1
@@ -182,6 +225,7 @@ class BallRetrieverNode(Node):
         self.publisher_vehicle_command.publish(msg)
 
     def advance_commanded_position(self):
+        """Move the commanded setpoint toward the target at limited speed."""
         now = time.monotonic()
         dt = min(max(now - self.last_setpoint_update, 0.0), 0.2)
         self.last_setpoint_update = now
@@ -202,40 +246,18 @@ class BallRetrieverNode(Node):
         vertical_step = self.VERTICAL_SPEED * dt
         self.commanded_position[2] += max(-vertical_step, min(vertical_step, dz))
 
-    def start_next_mission(self):
-        try:
-            ball_coords, drop_coords = self.mission_queue.get_nowait()
-        except queue.Empty:
-            return False
-
-        self.ball_coords = ball_coords
-        self.drop_coords = drop_coords
-        self.state = 'TAKEOFF'
-        self.target_position = [0.0, 0.0, -5.0]
-        self.commanded_position = list(self.current_pos)
-        self.counter = 0
-        self.wait_counter = 0
-        self.has_taken_off = False
-        self.landing_counter = 0
-        self.disarm_counter = 0
-        self.last_setpoint_update = time.monotonic()
-        self.get_logger().info('Nueva misión iniciada.')
-        return True
-
     def landing_callback_cycle(self):
+        """Complete landing and disarming, then mark the mission complete."""
         if self.has_taken_off and self.landed:
             if self.status_received and not self.armed:
-                self.state = 'WAIT_MISSION'
+                self.state = 'COMPLETE'
                 self.get_logger().info(
-                    'Aterrizaje y desarmado confirmados. Preparado para otra misión.')
-                self.new_mission_event.set()
+                    'Landing and disarming confirmed. Mission complete. '
+                    'Toggle m away and back to run it again.')
                 return
-
             if self.status_received and self.armed and self.disarm_counter % 10 == 0:
                 self.publish_vehicle_command(
-                    VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM,
-                    param1=0.0,
-                )
+                    VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1=0.0)
             self.disarm_counter += 1
             return
 
@@ -243,8 +265,7 @@ class BallRetrieverNode(Node):
                 and self.nav_state == VehicleStatus.NAVIGATION_STATE_AUTO_LAND):
             return
 
-        # Mantén Offboard activo hasta que PX4 confirme Auto Land; esto evita
-        # perder el control externo si el primer comando de aterrizaje se retrasa.
+        # Keep Offboard active until PX4 confirms Auto Land.
         self.publish_offboard_mode()
         self.publish_trajectory()
         if self.landing_counter % 10 == 0:
@@ -252,8 +273,8 @@ class BallRetrieverNode(Node):
         self.landing_counter += 1
 
     def timer_callback(self):
-        if self.state == 'WAIT_MISSION':
-            self.start_next_mission()
+        """Advance the mission only while this node owns PX4 commands."""
+        if not self.active or self.state in ('IDLE', 'COMPLETE'):
             return
         if self.state == 'LANDING':
             self.landing_callback_cycle()
@@ -261,14 +282,12 @@ class BallRetrieverNode(Node):
 
         self.publish_offboard_mode()
         self.advance_commanded_position()
-        distance = self.distance_to_target()
 
         if self.counter % 10 == 0:
             self.get_logger().info(
-                f'[{self.state}] Obj: {self.target_position} | '
-                f'Real: [{self.current_pos[0]:.1f}, {self.current_pos[1]:.1f}, '
-                f'{self.current_pos[2]:.1f}] | Dist: {distance:.2f} m')
-
+                f'[{self.state}] Target: {self.target_position} | '
+                f'Actual: [{self.current_pos[0]:.1f}, '
+                f'{self.current_pos[1]:.1f}, {self.current_pos[2]:.1f}]')
         if not self.position_received and self.position_wait_counter % 20 == 0:
             topic_counts = {
                 topic: self.count_publishers(topic)
@@ -279,150 +298,95 @@ class BallRetrieverNode(Node):
                 )
             }
             self.get_logger().warning(
-                f'Sin posición local de PX4; publicadores detectados: {topic_counts}')
+                f'No PX4 local position; publishers detected: {topic_counts}')
         if not self.position_received:
             self.position_wait_counter += 1
 
-        if self.state == 'TAKEOFF':
+        if self.state == 'CLIMB':
             if self.target_reached():
                 self.state = 'APPROACH_BALL'
-                self.target_position = [self.ball_coords[0], self.ball_coords[1], -5.0]
-                self.get_logger().info('Altura de tránsito alcanzada. Yendo sobre la pelota.')
-
+                self.target_position = [
+                    self.ball_coords[0], self.ball_coords[1], self.TRANSIT_Z]
+                self.get_logger().info(
+                    'Transit altitude reached. Flying over the ball.')
         elif self.state == 'APPROACH_BALL':
             if self.target_reached():
                 self.state = 'DESCEND_BALL'
                 self.target_position = list(self.ball_coords)
-                self.get_logger().info('Sobre la coordenada de la pelota. Descendiendo despacio.')
-
+                self.get_logger().info(
+                    'Over the ball coordinate. Descending slowly.')
         elif self.state == 'DESCEND_BALL':
             if self.target_reached():
                 self.state = 'GRAB'
                 self.wait_counter = self.PICKUP_PAUSE_TICKS
                 self.get_logger().warning(
-                    'Llegó al punto de recogida. No hay sensor ni pinza controlada: '
-                    'la captura NO está confirmada. Pausa de 5 s.')
-
+                    'Reached the pickup point. No sensor or controlled gripper: '
+                    'pickup is NOT confirmed. 5 s pause.')
         elif self.state == 'GRAB':
             self.wait_counter -= 1
             if self.wait_counter <= 0:
                 self.state = 'ASCEND'
-                self.target_position = [self.ball_coords[0], self.ball_coords[1], -5.0]
+                self.target_position = [
+                    self.ball_coords[0], self.ball_coords[1], self.TRANSIT_Z]
                 self.get_logger().info(
-                    'Pausa terminada; continúo sin confirmar captura. Ascendiendo.')
-
+                    'Pause over; continuing without pickup confirmation. Ascending.')
         elif self.state == 'ASCEND':
             if self.target_reached():
                 self.state = 'GOTO_DROP'
-                self.target_position = [self.drop_coords[0], self.drop_coords[1], -5.0]
-                self.get_logger().info('Altura de tránsito alcanzada. Yendo a entrega.')
-
+                self.target_position = [
+                    self.drop_coords[0], self.drop_coords[1], self.TRANSIT_Z]
+                self.get_logger().info(
+                    'Transit altitude reached. Heading to the drop-off.')
         elif self.state == 'GOTO_DROP':
             if self.target_reached():
                 self.state = 'DESCEND_DROP'
                 self.target_position = list(self.drop_coords)
-                self.get_logger().info('Sobre la zona de entrega. Descendiendo despacio.')
-
+                self.get_logger().info(
+                    'Over the drop-off area. Descending slowly.')
         elif self.state == 'DESCEND_DROP':
             if self.target_reached():
                 self.state = 'DROP'
                 self.wait_counter = self.DROP_PAUSE_TICKS
                 self.get_logger().warning(
-                    'Llegó a la coordenada de entrega. No hay mecanismo de liberación '
-                    'controlado; la entrega NO está confirmada. Pausa de 5 s.')
-
+                    'Reached the drop-off coordinate. No controlled release '
+                    'mechanism; delivery is NOT confirmed. 5 s pause.')
         elif self.state == 'DROP':
             self.wait_counter -= 1
             if self.wait_counter <= 0:
                 self.state = 'RTL'
-                self.target_position = [0.0, 0.0, -5.0]
-                self.get_logger().info('Pausa terminada. Regresando al origen.')
-
+                self.target_position = [0.0, 0.0, self.TRANSIT_Z]
+                self.get_logger().info('Pause over. Returning to origin.')
         elif self.state == 'RTL':
             if self.target_reached():
                 self.state = 'LANDING'
                 self.landing_counter = 0
                 self.disarm_counter = 0
-                self.get_logger().info('Origen alcanzado. Solicitando aterrizaje.')
+                self.get_logger().info('Origin reached. Requesting landing.')
                 self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
                 return
 
         self.publish_trajectory()
-
         if 10 <= self.counter < 30:
             self.publish_vehicle_command(
-                VehicleCommand.VEHICLE_CMD_DO_SET_MODE,
-                param1=1.0,
-                param2=6.0,
-            )
+                VehicleCommand.VEHICLE_CMD_DO_SET_MODE, param1=1.0, param2=6.0)
             self.publish_vehicle_command(
-                VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM,
-                param1=1.0,
-            )
+                VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1=1.0)
         if self.counter < 35:
             self.counter += 1
 
 
-def read_mission_coordinates():
-    print('Introduce X/Y del mundo Gazebo ENU: X=Este, Y=Norte.')
-    print('Z se introduce en NED (positivo hacia abajo; suelo cerca de 0).')
-    ball_x = float(input(' [Pelota] X (Este / mundo Gazebo): '))
-    ball_y = float(input(' [Pelota] Y (Norte / mundo Gazebo): '))
-    ball_z = float(input(' [Pelota] Z (NED, abajo positivo): '))
-    drop_x = float(input(' [Entrega] X (Este / mundo Gazebo): '))
-    drop_y = float(input(' [Entrega] Y (Norte / mundo Gazebo): '))
-    drop_z = float(input(' [Entrega] Z (NED, abajo positivo): '))
-    values = [ball_x, ball_y, ball_z, drop_x, drop_y, drop_z]
-    if not all(math.isfinite(value) for value in values):
-        raise ValueError('Las coordenadas deben ser números finitos.')
-    # Gazebo's world is ENU while PX4's trajectory setpoints use NED:
-    # north = Gazebo Y and east = Gazebo X.
-    return [ball_y, ball_x, ball_z], [drop_y, drop_x, drop_z]
-
-
-def read_next_mission(node):
-    while rclpy.ok():
-        if not node.new_mission_event.wait(timeout=0.5):
-            continue
-        node.new_mission_event.clear()
-        if not rclpy.ok():
-            return
-        print('\nAterrizaje terminado. Introduce las coordenadas de la siguiente misión.')
-        try:
-            ball_coords, drop_coords = read_mission_coordinates()
-        except (ValueError, EOFError) as error:
-            print(f'Coordenadas no válidas: {error}. Se volverán a pedir.')
-            node.new_mission_event.set()
-            continue
-        node.mission_queue.put((ball_coords, drop_coords))
-        print('Misión preparada; comenzará cuando el nodo procese las coordenadas.')
-
-
 def main(args=None):
-    print('\n' + '=' * 50)
-    print(' INICIALIZACIÓN DE MISIÓN AUTÓNOMA F550')
-    print('=' * 50)
-    try:
-        ball_coords, drop_coords = read_mission_coordinates()
-    except (ValueError, EOFError) as error:
-        print(f'ERROR: {error}')
-        sys.exit(1)
-
+    """Run the mission node until shutdown."""
     rclpy.init(args=args)
-    node = BallRetrieverNode(ball_coords, drop_coords)
-    input_thread = threading.Thread(
-        target=read_next_mission,
-        args=(node,),
-        daemon=True,
-    )
-    input_thread.start()
-
+    node = None
     try:
+        node = BallRetrieverNode()
         rclpy.spin(node)
     except KeyboardInterrupt:
         pass
     finally:
-        node.destroy_node()
+        if node is not None:
+            node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()
 

@@ -1,4 +1,5 @@
-"""Run an Ultralytics YOLO model on the downward camera and publish detections.
+"""
+Run an Ultralytics YOLO model on the downward camera and publish detections.
 
 The node only observes: it publishes detections and an annotated image and
 never sends PX4 commands.
@@ -20,7 +21,8 @@ from f550_vision.image_utils import bgr_to_image_fields, image_fields_to_bgr
 
 
 def _fill_detection(detection, header):
-    """Build a ``vision_msgs/Detection2D`` from a plain detection record.
+    """
+    Build a ``vision_msgs/Detection2D`` from a plain detection record.
 
     The field layout of vision_msgs changed between releases, so both the
     older and the newer layouts are handled.

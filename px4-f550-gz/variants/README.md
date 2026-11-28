@@ -38,8 +38,11 @@ variant; only `--variant all` removes all of them.
 
 The camera variants include PX4's `model://mono_cam` resource. That model is
 expected to exist in the PX4 checkout; it is not bundled in this repository.
-The `[f550_vision](../../f550_ws/src/f550_vision/README.md)` package bridges
-its image topic to ROS 2.
+The [`f550_vision`](../../f550_ws/src/f550_vision/README.md) package bridges
+its image topic to ROS 2. Use
+[`with_camera.launch.py`](../../f550_ws/src/f550_bringup/README.md#launch-files)
+or `scripts/run_bringup.sh --variant <camera_variant>` to select one of these
+variants at launch time; YOLO annotations are opt-in with `--detector`.
 
 ## Adding a variant
 

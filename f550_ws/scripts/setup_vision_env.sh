@@ -36,6 +36,10 @@ python3 -m venv --system-site-packages "$ENV_DIR"
 PIP="$ENV_DIR/bin/python -m pip"     # no 'source activate': it breaks with set -u
 
 $PIP install --upgrade pip
+# setuptools 78+ needs packaging.utils.canonicalize_version(strip_trailing_zero=...),
+# which Ubuntu 22.04's system packaging (21.3) does not provide. Install it in
+# the venv, before the other requirements, so colcon build does not fail.
+$PIP install --upgrade 'packaging>=24.2'
 $PIP install "numpy<2"
 if [ "$CUDA" = 0 ]; then
   echo "--> Installing CPU-only PyTorch"

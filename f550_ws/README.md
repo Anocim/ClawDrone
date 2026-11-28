@@ -9,7 +9,8 @@ the [repository README](../README.md#complete-launch-example-one-terminal-per-pr
 
 | Package | Purpose | Documentation |
 |---|---|---|
-| `f550_control` | Offboard control, ball-retrieval mission and emergency override | [src/f550_control/README.md](src/f550_control/README.md) |
+| `f550_bringup` | Parameterized multi-node launch files and node selection | [src/f550_bringup/README.md](src/f550_bringup/README.md) |
+| `f550_control` | Arbitration, offboard control, ball-retrieval mission and emergency handling | [src/f550_control/README.md](src/f550_control/README.md) |
 | `f550_monitor` | Read-only telemetry monitoring and diagnostics | [src/f550_monitor/README.md](src/f550_monitor/README.md) |
 | `f550_vision` | Downward camera bridge, viewer and YOLO ball detector | [src/f550_vision/README.md](src/f550_vision/README.md) |
 | `px4_msgs` | PX4 ROS 2 interfaces, vendored in this repository | [src/px4_msgs/README.md](src/px4_msgs/README.md) (upstream) |
@@ -30,8 +31,12 @@ f550_ws/
 ├── requirements-vision.txt  # pip requirements for the detector
 ├── models/                  # user-supplied .pt weights (git-ignored, see models/README.md)
 ├── scripts/
+│   ├── common.sh            # shared source/build/environment helpers
+│   ├── run_bringup.sh       # one-command multi-node launch
+│   ├── run_detector.sh      # one-command detector launch
 │   └── setup_vision_env.sh  # creates ~/yolo_env (see scripts/README.md)
 └── src/
+    ├── f550_bringup/
     ├── f550_control/
     ├── f550_monitor/
     ├── f550_vision/
@@ -60,7 +65,16 @@ source install/setup.bash
 ```
 
 The workspace must contain the project source and the vendored `px4_msgs`
-directory. No additional clone of `px4_msgs` is required.
+directory. No additional clone of `px4_msgs` is required. To build only the
+bringup stack and its dependencies, use:
+
+```bash
+colcon build --symlink-install --packages-up-to f550_bringup
+```
+
+[`scripts/run_bringup.sh`](scripts/README.md#run_bringupsh) performs this build
+and the sourcing automatically. It activates `~/yolo_env` only when
+`--detector` is requested.
 
 ## Micro XRCE-DDS Agent (external dependency)
 
@@ -124,13 +138,48 @@ clone remains reproducible.
 
 ## Running the ROS 2 nodes
 
-After building and sourcing this workspace:
+The recommended path is a single launch that builds, sources and starts the
+selected nodes:
 
 ```bash
-ros2 run f550_control offboard_node
-ros2 run f550_control ball_retriever_node
-ros2 run f550_control safety_node
+# From f550_ws/, with PX4/Gazebo and MicroXRCEAgent already running.
 
+# No camera: control + safety + telemetry.
+scripts/run_bringup.sh --variant f550
+
+# Only safety and telemetry.
+scripts/run_bringup.sh --variant f550 --no-control
+
+# Camera variant: raw camera viewer, no YOLO by default.
+scripts/run_bringup.sh --variant f550_detailed_mono_cam_down
+
+# Camera with YOLO annotations in the same viewer.
+scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
+  --detector --model "$PWD/models/best.pt"
+
+# Start the autonomous mission directly.
+scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
+  ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
+  drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
+```
+
+The safety node owns the keyboard. Press `m` to switch between `offboard` and
+`ball_retriever`, `e` for POSCTL emergency, `h` to hold the current position and
+`q` to quit. Flight keys during a mission force manual takeover. See the
+[`f550_bringup` README](src/f550_bringup/README.md#control-arbitration) for the
+full state table and topics.
+
+After sourcing the workspace manually, the same launch can be started directly:
+
+```bash
+ros2 launch f550_bringup bringup.launch.py variant:=f550
+ros2 launch f550_bringup no_camera.launch.py
+ros2 launch f550_bringup with_camera.launch.py
+```
+
+Individual packages can still be launched for debugging:
+
+```bash
 ros2 run f550_monitor telemetry_monitor
 
 # With a *_mono_cam_down variant running in PX4/Gazebo and ~/yolo_env active:
@@ -138,7 +187,14 @@ ros2 launch f550_vision camera.launch.py
 ros2 launch f550_vision detector.launch.py model_path:=$PWD/models/best.pt
 ```
 
-Run the nodes in separate terminals from the DDS agent and PX4 SITL; see the
+Do not start `offboard_node`, `ball_retriever_node` and `safety_node` separately
+for normal use: the control nodes now stay silent until safety publishes a mode.
+[`scripts/run_detector.sh`](scripts/README.md#run_detectorsh) performs the
+environment setup for a standalone detector in one step. The interpreter used by
+the detector and the `packaging` fix are documented in
+[`src/f550_vision/README.md`](src/f550_vision/README.md#which-python-runs-the-detector).
+
+Run the launch in a separate terminal from the DDS agent and PX4 SITL; see the
 [complete launch example](../README.md#complete-launch-example-one-terminal-per-process).
 The control nodes publish to `/fmu/in/...`; the mission and monitor nodes read
 PX4 state from `/fmu/out/...`. Parameters, topics and tests are documented in
@@ -154,6 +210,15 @@ ros2 interface show px4_msgs/msg/VehicleCommand
 ros2 topic list
 ```
 
-The package list must contain `f550_control`, `f550_monitor`, `f550_vision` and
-`px4_msgs`. Once PX4 and the agent are running, the topic list should contain
-`/fmu/in/...` and `/fmu/out/...`.
+The package list must contain `f550_bringup`, `f550_control`, `f550_monitor`,
+`f550_vision` and `px4_msgs`. Once PX4 and the agent are running, the topic list
+should contain `/fmu/in/...` and `/fmu/out/...`. With the bringup running it
+should also contain `/clawdrone/control_mode` and `/clawdrone/control_events`.
+
+Pure logic tests can run without a simulator:
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+python3 -m pytest src/f550_bringup/test src/f550_control/test/test_control_mode.py -q
+```

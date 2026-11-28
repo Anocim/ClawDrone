@@ -1,4 +1,5 @@
-"""Convert raw ROS image fields to NumPy arrays and back, without ROS or cv_bridge.
+"""
+Convert raw ROS image fields to NumPy arrays and back, without ROS or cv_bridge.
 
 cv_bridge in ROS 2 Humble is built against NumPy 1.x and breaks when a pip
 package such as ultralytics pulls NumPy 2. These helpers only need NumPy.
@@ -11,7 +12,8 @@ _CHANNELS = 3
 
 
 def image_fields_to_bgr(data, width, height, step, encoding):
-    """Return a writable BGR uint8 array of shape (height, width, 3).
+    """
+    Return a writable BGR uint8 array of shape (height, width, 3).
 
     ``data`` is the ``data`` field of a ``sensor_msgs/Image``; ``step`` is its
     row length in bytes and may be larger than ``width * 3`` because of padding.

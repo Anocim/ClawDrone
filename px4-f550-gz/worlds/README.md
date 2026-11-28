@@ -129,7 +129,7 @@ Look for `tennis_court_lines`, `tennis_net`, `ball_collection_table` and `pelota
 
 ## Ball-retrieval node notes
 
-The current `ball_retriever_node` asks the operator to enter the ball coordinates and drop-off coordinates in the terminal. It does not automatically detect the balls or read their poses from Gazebo. The current pickup and drop-off stages use timed pauses; there is no physical gripper or sensor-based confirmation that a ball has been picked up or released.
+The `ball_retriever_node` now takes ball and drop-off coordinates as ROS parameters (`ball_x`, `ball_y`, `ball_z`, `drop_x`, `drop_y`, `drop_z`) from the launch file, so it no longer waits for terminal input. It does not automatically detect the balls or read their poses from Gazebo. The current pickup and drop-off stages use timed pauses; there is no physical gripper or sensor-based confirmation that a ball has been picked up or released. See [`f550_bringup`](../../f550_ws/src/f550_bringup/README.md) for example launch commands.
 
 Use the initial positions in the table above as the ball coordinates when setting up a test mission. The drop-off coordinates should be selected on the table surface, taking care to use the coordinate conventions described above.
 

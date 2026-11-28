@@ -6,7 +6,7 @@
       <real_time_factor>1.0</real_time_factor>
       <real_time_update_rate>250</real_time_update_rate>
     </physics>
-    <!-- Se conserva el origen GPS del mundo original para QGroundControl. -->
+    <!-- The GPS origin from the original world is kept for QGroundControl. -->
     <spherical_coordinates>
       <surface_model>EARTH_WGS84</surface_model>
       <world_frame_orientation>ENU</world_frame_orientation>
@@ -15,7 +15,7 @@
       <elevation>10.0</elevation>
       <heading_deg>0</heading_deg>
     </spherical_coordinates>
-    <!-- Sistemas originales de PX4/Gazebo: física, sensores y difusión de escena. -->
+    <!-- Original PX4/Gazebo systems: physics, sensors and scene publishing. -->
     <plugin name="gz::sim::systems::Physics" filename="gz-sim-physics-system" />
     <plugin name="gz::sim::systems::UserCommands" filename="gz-sim-user-commands-system" />
     <plugin name="gz::sim::systems::SceneBroadcaster" filename="gz-sim-scene-broadcaster-system" />
@@ -34,7 +34,7 @@
       <specular>0.2 0.2 0.2 1</specular>
       <direction>-0.5 0.1 -0.9</direction>
     </light>
-    <!-- Terreno amplio; la pista reglamentaria de dobles se centra en (0,0). -->
+    <!-- Large ground plane; the regulation doubles court is centered at (0,0). -->
     <model name="ground_plane">
       <static>true</static>
       <link name="link">
@@ -60,8 +60,8 @@
         </visual>
       </link>
     </model>
-    <!-- Pista de dobles: 23.77 m de largo x 10.97 m de ancho, desplazada +5.9425 m en X.
-         El origen del mundo queda en el 25% del largo; eje X = largo; eje Y = ancho. Líneas solo visuales. -->
+    <!-- Doubles court: 23.77 m long x 10.97 m wide, shifted +5.9425 m in X.
+         The world origin is at 25% of the length; X axis = length, Y axis = width. Lines are visual only. -->
     <model name="tennis_court_lines">
       <static>true</static>
       <pose>5.9425 0 0 0 0 0</pose>
@@ -200,8 +200,8 @@
         </visual>
       </link>
     </model>
-    <!-- Red de tenis en x=5.9425 m, centrada en la pista desplazada, con postes laterales y malla de cordones oscuros.
-         La caja de colisión es fina para impedir que el dron atraviese la red. -->
+    <!-- Tennis net at x=5.9425 m, centered on the shifted court, with side posts and dark lace mesh.
+         The collision box is thin to prevent the drone from passing through the net. -->
     <model name="tennis_net">
       <static>true</static>
       <pose>5.9425 0 0 0 0 0</pose>
@@ -596,9 +596,9 @@
         </collision>
       </link>
     </model>
-    <!-- Mesa de recogida de pelotas. Situada fuera de la banda lateral negativa de la pista.
-         Superficie útil: 2.60 x 1.50 m; altura superior: 0.85 m.
-         Capacidad aproximada: cuatro pelotas colocadas en una disposición 2 x 2. -->
+    <!-- Ball collection table. Placed outside the court's negative sideline.
+         Usable surface: 2.60 x 1.50 m; top height: 0.85 m.
+         Approximate capacity: four balls arranged in a 2 x 2 layout. -->
     <model name="ball_collection_table">
       <static>true</static>
       <pose>0.0000 -7.2000 0 0 0 0</pose>
@@ -625,7 +625,7 @@
             <specular>0.08 0.08 0.08 1</specular>
           </material>
         </visual>
-        <!-- Cuatro patas -->
+        <!-- Four legs -->
         <collision name="leg_front_left_collision">
           <pose>-1.160 -0.610 0.375 0 0 0</pose>
           <geometry>
@@ -706,7 +706,7 @@
             <diffuse>0.15 0.16 0.16 1</diffuse>
           </material>
         </visual>
-        <!-- Bastidor bajo el tablero -->
+        <!-- Frame under the tabletop -->
         <collision name="frame_long_negative_y_collision">
           <pose>0 -0.680 0.710 0 0 0</pose>
           <geometry>

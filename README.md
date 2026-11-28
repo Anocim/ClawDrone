@@ -24,7 +24,7 @@ instructions for its own part of the project:
 | `px4-f550-gz/` | Gazebo models, PX4 airframes, installer, worlds, bundled meshes | [px4-f550-gz/README.md](px4-f550-gz/README.md) |
 | `px4-f550-gz/variants/` | Six installable F550 variants plus the template | [variants/README.md](px4-f550-gz/variants/README.md) |
 | `px4-f550-gz/worlds/` | `tenis` world for the ball-retrieval experiments | [worlds/README.md](px4-f550-gz/worlds/README.md) |
-| `f550_ws/` | ROS 2 workspace: control, monitor, vision and vendored `px4_msgs` | [f550_ws/README.md](f550_ws/README.md) |
+| `f550_ws/` | ROS 2 workspace: bringup, control, monitor, vision and vendored `px4_msgs` | [f550_ws/README.md](f550_ws/README.md) |
 | `f550_ws/INSTALL.md` | Dependency installation (ROS, Gazebo bridge, YOLO environment) | [f550_ws/INSTALL.md](f550_ws/INSTALL.md) |
 
 ```text
@@ -39,8 +39,8 @@ ClawDrone/
 `-- f550_ws/                     # ROS 2 side
     |-- INSTALL.md               # dependency installation
     |-- requirements-vision.txt  # pip requirements for the detector
-    |-- scripts/                 # helper scripts (YOLO environment)
-    `-- src/                     # f550_control, f550_monitor, f550_vision, px4_msgs
+    |-- scripts/                 # run_bringup.sh, run_detector.sh, YOLO environment
+    `-- src/                     # f550_bringup, f550_control, f550_monitor, f550_vision, px4_msgs
 ```
 
 `build/`, `install/` and `log/` are local colcon products and are not
@@ -75,7 +75,52 @@ Use the **folder name** with `--variant` (for example `--variant f550`, not
    [f550_ws/README.md](f550_ws/README.md).
 4. Build the Micro XRCE-DDS Agent **outside** this repository (version
    `v2.4.2`; exact commands in [f550_ws/README.md](f550_ws/README.md#micro-xrce-dds-agent-external-dependency)).
-5. Launch the complete system with the terminals below.
+5. Launch the ROS 2 nodes with the [one-command bringup](#one-command-ros-2-bringup),
+   or with the terminals below.
+
+## One-command ROS 2 bringup
+
+After terminals 1 and 2 (agent and PX4/Gazebo) are running, one command replaces
+terminals 3-5. It builds `f550_bringup` and its dependencies, sources ROS 2 and
+the workspace, starts the selected nodes, and hands over the keyboard to the
+safety arbiter.
+
+```sh
+cd ~/ClawDrone/f550_ws
+
+# Without a camera: control + safety + telemetry.
+scripts/run_bringup.sh --variant f550
+
+# Without a camera: only safety and telemetry.
+scripts/run_bringup.sh --variant f550 --no-control
+
+# Camera variant: raw camera viewer, YOLO off by default.
+scripts/run_bringup.sh --variant f550_detailed_mono_cam_down
+
+# Camera variant with YOLO annotations in the same viewer.
+scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
+  --detector --model "$PWD/models/best.pt"
+
+# Autonomous mission coordinates (Gazebo ENU for X/Y, PX4 NED for Z).
+scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
+  ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
+  drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
+```
+
+The safety arbiter reads the keyboard:
+
+| Key | Action |
+|---|---|
+| `m` | Switch `offboard` ↔ `ball_retriever` |
+| `e` | Emergency POSCTL command, silence both controllers |
+| `h` | Hold the last known position using `offboard_node` |
+| Arrow keys, `w`, `s`, `c` | Manual flight; force takeover during a mission |
+| `q` | Quit the launch |
+
+Every transition appears in the log and on `/clawdrone/control_events`; the
+current state is latched on `/clawdrone/control_mode`. PX4 and MicroXRCE-DDS
+Agent remain external processes. Full parameter and topic documentation is in
+[f550_ws/src/f550_bringup/README.md](f550_ws/src/f550_bringup/README.md).
 
 ## Complete launch example (one terminal per process)
 
@@ -113,22 +158,47 @@ ros2 run f550_control offboard_node
 # or: ros2 run f550_control safety_node
 ```
 
+For normal use, replace terminals 3-5 with
+[`scripts/run_bringup.sh`](f550_ws/scripts/README.md#run_bringupsh). When running
+the nodes individually as above, start `safety_node` in the same terminal group:
+`offboard_node` and `ball_retriever_node` stay silent until safety publishes a
+control mode.
+
 PX4 SITL starts its uXRCE-DDS client automatically and connects to the agent
 on UDP port `8888`. In the PX4 shell (`pxh>`), `commander arm` and
 `commander takeoff` are available for manual flying; the offboard node arms and
-sets its own mode.
+sets its own mode under arbitration.
 
 **Terminal 4 — camera bridge or YOLO detector** (optional, needs a camera
 variant such as `gz_f550_detailed_mono_cam_down` in terminal 2):
 
 ```sh
-source ~/yolo_env/bin/activate
 cd ~/ClawDrone/f550_ws
 source /opt/ros/humble/setup.bash
+source ~/yolo_env/bin/activate
 source install/setup.bash
 ros2 launch f550_vision camera.launch.py
 # or: ros2 launch f550_vision detector.launch.py model_path:=$PWD/models/best.pt
 ```
+
+For the detector, `scripts/run_detector.sh` replaces the four setup lines and
+the launch with one command; it also checks that the venv has `packaging>=24.2`
+and `ultralytics`, and rebuilds `f550_vision` if its scripts point at the
+system Python:
+
+```sh
+cd ~/ClawDrone/f550_ws
+scripts/run_detector.sh            # --check reports problems without launching
+```
+
+Keep the venv active while launching: `detector.launch.py` uses the active
+venv's Python for the detector node, so `ultralytics` is importable even if the
+workspace was built from another interpreter. Its viewer shows the bounding
+boxes on the camera image. If you launch `camera.launch.py` first and then the
+detector, add `start_camera:=false` to the detector launch (or use
+`run_detector.sh`, which detects the running camera and does it for you): the
+same camera window then switches to the annotated image. Details in
+[f550_ws/src/f550_vision/README.md](f550_ws/src/f550_vision/README.md#which-python-runs-the-detector).
 
 **Terminal 5 — telemetry monitor** (optional):
 
@@ -143,7 +213,7 @@ ros2 run f550_monitor telemetry_monitor
 
 ```sh
 ros2 topic list        # expect /fmu/in/... and /fmu/out/... while PX4 runs
-colcon list            # expect f550_control, f550_monitor, f550_vision, px4_msgs
+colcon list            # expect f550_bringup, f550_control, f550_monitor, f550_vision, px4_msgs
 ```
 
 See [f550_ws/README.md](f550_ws/README.md) for node parameters and topics, and

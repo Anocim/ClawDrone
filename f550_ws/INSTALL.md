@@ -45,6 +45,12 @@ source ~/yolo_env/bin/activate
 python3 -c "from ultralytics import YOLO; print(YOLO('$HOME/ClawDrone/f550_ws/models/best.pt').names)"
 ```
 
+The script installs `packaging>=24.2` inside the venv as well. Without it,
+building with the venv active fails on Ubuntu 22.04 with
+`TypeError: canonicalize_version() got an unexpected keyword argument
+'strip_trailing_zero'` (setuptools 78+ vs the system's packaging 21.3). Never
+fix that with `sudo pip3`: keep ROS's system packages untouched.
+
 Model weights (`*.pt`) are large and must not be committed. Put your file in
 `f550_ws/models/` (the folder is versioned with a `.gitkeep`, but its contents
 are ignored by its own `.gitignore`), then pass its absolute path with
@@ -56,9 +62,31 @@ are ignored by its own `.gitignore`), then pass its absolute path with
 source /opt/ros/humble/setup.bash
 source ~/yolo_env/bin/activate
 cd f550_ws
-colcon build --symlink-install
+python3 -m colcon build --symlink-install
 source install/setup.bash
 ```
+
+Use that same order when launching: ROS 2 first, then the venv, then the
+workspace. Building without the venv gives the node a `/usr/bin/python3`
+shebang, which cannot import `ultralytics`. `detector.launch.py` already forces
+the active venv's interpreter at launch time.
+
+Two wrappers perform the whole setup automatically:
+
+```bash
+# Full bringup; activates the venv only with --detector:
+scripts/run_bringup.sh --variant f550_detailed_mono_cam_down --detector \
+  --model "$PWD/models/best.pt"
+
+# Detector only:
+scripts/run_detector.sh
+```
+
+Both source ROS 2 and the workspace, run `colcon build --symlink-install`,
+repair `packaging` and detector console scripts when necessary, and then call
+`ros2 launch`. Use `--check` to report problems without launching. Details are
+in [`scripts/README.md`](scripts/README.md) and
+[`src/f550_vision/README.md`](src/f550_vision/README.md#which-python-runs-the-detector).
 
 ## 5. PX4 side
 

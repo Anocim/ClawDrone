@@ -40,7 +40,10 @@ def _launch_setup(context):
         actions.append(Node(
             package='f550_vision',
             executable='camera_viewer',
-            parameters=[{'show_window': show_window}],
+            parameters=[{
+                'show_window': show_window,
+                'annotated_topic': LaunchConfiguration('annotated_topic'),
+            }],
             output='screen',
         ))
     return actions
@@ -65,5 +68,7 @@ def generate_launch_description():
                               description='Start the camera_viewer node'),
         DeclareLaunchArgument('show_window', default_value='true',
                               description='Open an OpenCV preview window'),
+        DeclareLaunchArgument('annotated_topic', default_value='/camera_down/image_annotated',
+                              description='Detector topic with the bounding boxes drawn'),
         OpaqueFunction(function=_launch_setup),
     ])

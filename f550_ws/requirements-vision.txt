@@ -4,6 +4,12 @@
 #
 # numpy<2: ROS 2 Humble's compiled packages are built against NumPy 1.x.
 numpy<2
+# packaging>=24.2: setuptools 78+ calls packaging.utils.canonicalize_version()
+# with strip_trailing_zero; Ubuntu 22.04's system packaging (21.3) does not
+# provide it and colcon build fails with:
+#   TypeError: canonicalize_version() got an unexpected keyword argument
+#   'strip_trailing_zero'
+packaging>=24.2
 ultralytics
 # Once the detector works on your machine, pin the exact versions so every
 # checkout gets the same ones:  pip freeze | grep -iE "^(ultralytics|torch|numpy)=="
