@@ -136,6 +136,29 @@ clone remains reproducible.
 > updating the interface, or use PX4's translation node if message versions
 > differ.
 
+## Terminal layout and sourcing
+
+A normal session uses three terminals. A fourth is needed only for a standalone
+detector or individual vision nodes.
+
+| Terminal | Process | Working directory | Sourcing |
+|---|---|---|---|
+| 1 | Micro XRCE-DDS Agent | anywhere | `source /opt/ros/humble/setup.bash` is optional |
+| 2 | PX4 SITL + Gazebo Sim | `~/PX4-Autopilot` | none; PX4 starts Gazebo |
+| 3 | ROS bringup | `~/ClawDrone/ClawDrone/f550_ws` | wrapper handles it; manually ROS → venv (YOLO only) → workspace |
+| 4 (optional) | Standalone detector or viewer | same as terminal 3 | wrapper, or ROS → venv → workspace |
+
+Manual sourcing order in terminal 3 or 4:
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/yolo_env/bin/activate     # only when using YOLO
+source install/setup.bash
+```
+
+The complete step-by-step session is in the
+[repository README](../README.md#terminal-layout-and-sourcing).
+
 ## Running the ROS 2 nodes
 
 The recommended path is a single launch that builds, sources and starts the
@@ -151,10 +174,10 @@ scripts/run_bringup.sh --variant f550
 scripts/run_bringup.sh --variant f550 --no-control
 
 # Camera variant: raw camera viewer, no YOLO by default.
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down
+scripts/run_bringup.sh --variant f550_mono_cam_down
 
 # Camera with YOLO annotations in the same viewer.
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
+scripts/run_bringup.sh --variant f550_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
 
 # Start the autonomous mission directly.

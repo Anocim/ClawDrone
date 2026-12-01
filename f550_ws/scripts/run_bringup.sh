@@ -10,7 +10,7 @@
 #   --env PATH         YOLO virtual environment (default: $YOLO_ENV or ~/yolo_env).
 #   --model PATH       YOLO weights (default: $MODEL_PATH or models/best.pt).
 #   --variant NAME     Installed variant folder, e.g. f550 or
-#                      f550_detailed_mono_cam_down.
+#                      f550_mono_cam_down.
 #   --detector         Start YOLO and publish annotated camera frames.
 #   --initial-mode M   offboard (default), ball_retriever, emergency or
 #                      emergency_hold.

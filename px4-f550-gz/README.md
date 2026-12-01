@@ -35,7 +35,7 @@ installed together and chosen at launch time. Camera variants declare a
 | `f550` | `4050_gz_f550` | `make px4_sitl gz_f550` | — | Detailed model: meshes, 2.03 kg, one motor plugin per propeller |
 | `f550_simple` | `4051_gz_f550_simple` | `make px4_sitl gz_f550_simple` | — | Simple model: primitive shapes, 1.596 kg, same sensors |
 | `f550_patas` | `4052_gz_f550_patas` | `make px4_sitl gz_f550_patas` | — | Detailed model with three landing legs and self-contained meshes |
-| `f550_detailed_mono_cam_down` | `4053_gz_f550_detailed_mono_cam_down` | `make px4_sitl gz_f550_detailed_mono_cam_down` | `f550` | Detailed model with a downward-facing camera |
+| `f550_mono_cam_down` | `4053_gz_f550_mono_cam_down` | `make px4_sitl gz_f550_mono_cam_down` | `f550` | Detailed model with a downward-facing camera |
 | `f550_simple_mono_cam_down` | `4054_gz_f550_simple_mono_cam_down` | `make px4_sitl gz_f550_simple_mono_cam_down` | `f550_simple` | Simple model with a downward-facing camera |
 | `f550_patas_mono_cam_down` | `4055_gz_f550_patas_mono_cam_down` | `make px4_sitl gz_f550_patas_mono_cam_down` | `f550_patas` | Patas model with a downward-facing camera |
 
@@ -137,7 +137,7 @@ cd ~/PX4-Autopilot
 make px4_sitl gz_f550                  # detailed model
 make px4_sitl gz_f550_simple           # simple model
 make px4_sitl gz_f550_patas            # model with landing legs
-make px4_sitl gz_f550_detailed_mono_cam_down
+make px4_sitl gz_f550_mono_cam_down
 PX4_GZ_WORLD=tenis make px4_sitl gz_f550   # tennis world
 ```
 
@@ -185,7 +185,7 @@ Then add all airframe names to
 	4050_gz_f550
 	4051_gz_f550_simple
 	4052_gz_f550_patas
-	4053_gz_f550_detailed_mono_cam_down
+	4053_gz_f550_mono_cam_down
 	4054_gz_f550_simple_mono_cam_down
 	4055_gz_f550_patas_mono_cam_down
 ```

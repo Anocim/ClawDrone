@@ -23,7 +23,7 @@ def generate_launch_description():
     arguments['camera'] = 'true'
     return LaunchDescription(
         declare_bringup_arguments({
-            'variant': 'f550_detailed_mono_cam_down',
+            'variant': 'f550_mono_cam_down',
             'camera': True,
         }) + [
             IncludeLaunchDescription(

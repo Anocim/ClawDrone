@@ -54,7 +54,7 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('world', default_value='tenis',
                               description='Gazebo world name'),
-        DeclareLaunchArgument('model', default_value='f550_detailed_mono_cam_down_0',
+        DeclareLaunchArgument('model', default_value='f550_mono_cam_down_0',
                               description='Spawned model name, including the _N suffix'),
         DeclareLaunchArgument('link', default_value='camera_link',
                               description='Link that holds the camera sensor'),

@@ -155,7 +155,7 @@ when it changes source. Use `prefer_annotated:=false` when starting
 `camera_viewer` directly if you want to force the raw image, or
 `viewer:=false` in either launch file to run without a window.
 
-Launch arguments: `world` (`tenis`), `model` (`f550_detailed_mono_cam_down_0`,
+Launch arguments: `world` (`tenis`), `model` (`f550_mono_cam_down_0`,
 including the `_N` suffix), `link` (`camera_link`) and `sensor` (`camera`).
 The bridged Gazebo topic is `/world/<world>/model/<model>/link/<link>/sensor/<sensor>/image`.
 If your camera model names things differently, or the sensor sets its own

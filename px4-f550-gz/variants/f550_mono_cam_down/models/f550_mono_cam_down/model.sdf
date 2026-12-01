@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <sdf version='1.9'>
-  <model name='f550_detailed_mono_cam_down'>
+  <model name='f550_mono_cam_down'>
     <self_collide>false</self_collide>
     <include merge='true'>
       <uri>f550</uri>

@@ -41,7 +41,8 @@
 #   --px4 PATH     Path to your PX4-Autopilot checkout. Default: ~/PX4-Autopilot
 #   --variant NAME Install only this folder name (see --list). Default: all.
 #                  Variants listed in its "requires" file are installed too.
-#                  The detailed model is "f550", not "f550_detailed".
+#                  The detailed model is "f550"; its camera variant is
+#                  "f550_mono_cam_down".
 #   --no-meshes    Do not copy the bundled meshes (third_party/mrs_robots_description).
 #   --uninstall    Remove what a previous install copied and the CMakeLists.txt line.
 #                  The bundled meshes and worlds are removed only with --variant all
@@ -226,7 +227,8 @@ WORLDS="$PX4_DIR/Tools/simulation/gz/worlds"
 
 # Airframe names used by earlier versions of this repository. They collide with the
 # current ones (same make target or same ID), so they are removed on install/uninstall.
-LEGACY_AIRFRAMES="4051_gz_f550"
+LEGACY_AIRFRAMES="4051_gz_f550 4053_gz_f550_detailed_mono_cam_down"
+LEGACY_MODELS="f550_detailed_mono_cam_down"
 
 [ -d "$AIRFRAMES" ] || { echo "ERROR: $PX4_DIR does not look like PX4-Autopilot (missing $AIRFRAMES). Use --px4 PATH."; exit 1; }
 [ -d "$MODELS" ]    || { echo "ERROR: missing $MODELS. Run 'git submodule update --init --recursive' inside PX4-Autopilot."; exit 1; }
@@ -267,6 +269,16 @@ clean_legacy_airframes() {
       echo "--> Removing legacy airframe $id (old name used by this repo; it would clash with the current ones)"
       rm -f "$AIRFRAMES/$id" "$BUILD_AF/$id"
       unregister_airframe "$id"
+    fi
+  done
+}
+
+# Remove Gazebo models whose names changed in this repository.
+clean_legacy_models() {
+  for m in $LEGACY_MODELS; do
+    if [ -e "$MODELS/$m" ]; then
+      echo "--> Removing legacy model $m (renamed in this repository)"
+      rm -rf "$MODELS/$m"
     fi
   done
 }
@@ -324,6 +336,7 @@ unregister_world() {
 # 3. Install (or uninstall) every selected variant
 # ----------------------------------------------------------------------------
 clean_legacy_airframes
+clean_legacy_models
 NEED_MESHES=0
 
 for v in $SELECTED; do

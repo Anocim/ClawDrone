@@ -21,8 +21,8 @@ venv packages and repairs detector console scripts when needed.
 ```bash
 # From f550_ws/, with PX4/Gazebo already running:
 scripts/run_bringup.sh --variant f550
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
+scripts/run_bringup.sh --variant f550_mono_cam_down
+scripts/run_bringup.sh --variant f550_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
 scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
   ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
@@ -36,7 +36,9 @@ scripts/run_bringup.sh --help
 Useful options: `--no-control`, `--no-safety`, `--no-telemetry`, `--no-viewer`,
 `--no-window`, `--camera`, `--no-camera`, `--env PATH`, `--model PATH`,
 `--variant NAME` and `--initial-mode NAME`. Any other argument is forwarded to
-`ros2 launch`, for example `conf_threshold:=0.3`.
+`ros2 launch`, for example `conf_threshold:=0.3`. The canonical camera variant
+is `f550_mono_cam_down`; there is no `detailed` token in variant names. A
+normal call always launches; `--check` is only a preflight report.
 
 `--detector` (or `detector:=true`) is the only way to start YOLO. Camera
 variants show the raw camera by default; the same viewer automatically shows

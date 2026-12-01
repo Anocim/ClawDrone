@@ -12,7 +12,7 @@ ignored. The script never needs editing to add a variant.
 | `f550` | `4050_gz_f550` | `gz_f550` | — | — (detailed) | [f550/README.md](f550/README.md) |
 | `f550_simple` | `4051_gz_f550_simple` | `gz_f550_simple` | — | — (simple) | [f550_simple/README.md](f550_simple/README.md) |
 | `f550_patas` | `4052_gz_f550_patas` | `gz_f550_patas` | — | — (legged) | [f550_patas/README.md](f550_patas/README.md) |
-| `f550_detailed_mono_cam_down` | `4053_gz_f550_detailed_mono_cam_down` | `gz_f550_detailed_mono_cam_down` | `f550` | detailed | [README](f550_detailed_mono_cam_down/README.md) |
+| `f550_mono_cam_down` | `4053_gz_f550_mono_cam_down` | `gz_f550_mono_cam_down` | `f550` | detailed | [README](f550_mono_cam_down/README.md) |
 | `f550_simple_mono_cam_down` | `4054_gz_f550_simple_mono_cam_down` | `gz_f550_simple_mono_cam_down` | `f550_simple` | simple | [README](f550_simple_mono_cam_down/README.md) |
 | `f550_patas_mono_cam_down` | `4055_gz_f550_patas_mono_cam_down` | `gz_f550_patas_mono_cam_down` | `f550_patas` | legged | [README](f550_patas_mono_cam_down/README.md) |
 
@@ -32,7 +32,7 @@ is removed by the installer.
 
 A variant that extends another one lists the base folder name, one per line,
 in a file called `requires` at the root of its folder. Installing
-`f550_detailed_mono_cam_down` therefore also installs `f550`. Dependencies are
+`f550_mono_cam_down` therefore also installs `f550`. Dependencies are
 resolved recursively. They are **not** removed when uninstalling a single
 variant; only `--variant all` removes all of them.
 

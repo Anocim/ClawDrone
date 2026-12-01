@@ -5,7 +5,8 @@ variant and starts the desired control, safety, telemetry, camera and YOLO
 detector nodes.
 
 PX4 SITL, Gazebo Sim and MicroXRCE-DDS Agent are **external** and must already
-be running; see the [repository quick start](../../../README.md#quick-start).
+be running; see the [repository installation guide](../../../README.md#installation)
+and the [terminal layout](../../../README.md#terminal-layout-and-sourcing).
 
 ## Contents
 
@@ -34,10 +35,10 @@ scripts/run_bringup.sh --variant f550
 scripts/run_bringup.sh --variant f550 --no-control
 
 # Camera variant: raw camera viewer, YOLO off by default.
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down
+scripts/run_bringup.sh --variant f550_mono_cam_down
 
 # Camera variant with YOLO annotations in the same viewer.
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down \
+scripts/run_bringup.sh --variant f550_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
 
 # Autonomous mission with explicit coordinates.
@@ -50,7 +51,7 @@ Direct launch, after building and sourcing manually:
 
 ```bash
 ros2 launch f550_bringup bringup.launch.py \
-  variant:=f550_detailed_mono_cam_down detector:=true \
+  variant:=f550_mono_cam_down detector:=true \
   model_path:="$PWD/models/best.pt"
 ```
 
@@ -73,7 +74,7 @@ removes both. `safety:=true` is required when control is enabled.
 |---|---|
 | `bringup.launch.py` | Main entry point. Validates arguments, then creates the selected actions |
 | `no_camera.launch.py` | Preset that forces `camera:=false` and `detector:=false` |
-| `with_camera.launch.py` | Preset that forces `camera:=true` and defaults to `f550_detailed_mono_cam_down` |
+| `with_camera.launch.py` | Preset that forces `camera:=true` and defaults to `f550_mono_cam_down` |
 
 `bringup.launch.py` includes `f550_vision/camera.launch.py` once when a camera
 is present. With `detector:=true` it includes `detector.launch.py` using

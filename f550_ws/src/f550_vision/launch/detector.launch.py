@@ -85,7 +85,7 @@ def generate_launch_description():
         DeclareLaunchArgument('model_path',
                               description='Absolute path to the YOLO .pt file'),
         DeclareLaunchArgument('world', default_value='tenis'),
-        DeclareLaunchArgument('model', default_value='f550_detailed_mono_cam_down_0'),
+        DeclareLaunchArgument('model', default_value='f550_mono_cam_down_0'),
         DeclareLaunchArgument('link', default_value='camera_link'),
         DeclareLaunchArgument('sensor', default_value='camera'),
         DeclareLaunchArgument('gz_image_topic', default_value=''),

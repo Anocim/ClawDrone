@@ -71,11 +71,22 @@ workspace. Building without the venv gives the node a `/usr/bin/python3`
 shebang, which cannot import `ultralytics`. `detector.launch.py` already forces
 the active venv's interpreter at launch time.
 
+Verify the build before launching:
+
+```bash
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+colcon list
+python3 -m pytest src/f550_bringup/test src/f550_control/test/test_control_mode.py -q
+colcon test --packages-select f550_bringup f550_control f550_vision f550_monitor
+colcon test-result --verbose
+```
+
 Two wrappers perform the whole setup automatically:
 
 ```bash
 # Full bringup; activates the venv only with --detector:
-scripts/run_bringup.sh --variant f550_detailed_mono_cam_down --detector \
+scripts/run_bringup.sh --variant f550_mono_cam_down --detector \
   --model "$PWD/models/best.pt"
 
 # Detector only:
