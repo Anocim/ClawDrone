@@ -16,6 +16,7 @@ from sensor_msgs.msg import Image
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
 
 from f550_vision.detections import build_detections, parse_labels
+from f550_vision.ball_tracker import BallTracker
 from f550_vision.frame_stats import FrameStats
 from f550_vision.image_utils import bgr_to_image_fields, image_fields_to_bgr
 
@@ -74,9 +75,13 @@ class BallDetectorNode(Node):
             raise ValueError('conf_threshold must be in (0, 1]')
         if self._imgsz <= 0 or max_rate_hz <= 0.0:
             raise ValueError('imgsz and max_rate_hz must be positive')
-        if not model_path or not Path(model_path).is_file():
+        if not model_path or not (
+            Path(model_path).is_file() or Path(model_path).is_dir()
+        ):
             raise ValueError(
-                f"model_path {model_path!r} is not a file; pass -p model_path:=/abs/best.pt")
+                f"model_path {model_path!r} does not exist; "
+                "pass a valid model file or directory"
+            )
         self._min_period = 1.0 / max_rate_hz
 
         try:
@@ -90,6 +95,10 @@ class BallDetectorNode(Node):
             f'Loaded {model_path}; classes: {self._model.names}')
 
         self._stats = FrameStats()
+        self._tracker = BallTracker(
+            max_distance_px=100.0,
+            max_missed=5,
+        )
         self._last_run = 0.0
         self.detections_publisher = self.create_publisher(
             Detection2DArray, detections_topic, 10)
@@ -122,9 +131,16 @@ class BallDetectorNode(Node):
             boxes.xywh.cpu().numpy(), boxes.conf.cpu().numpy(),
             boxes.cls.cpu().numpy(), result.names, self._labels)
 
+        tracked = self._tracker.update(detections)
+
         array = Detection2DArray()
         array.header = msg.header
-        array.detections = [_fill_detection(item, msg.header) for item in detections]
+
+        for detection, track_id in tracked:
+            detection_msg = _fill_detection(detection, msg.header)
+            detection_msg.id = track_id
+            array.detections.append(detection_msg)
+
         self.detections_publisher.publish(array)
         self._stats.add(time.monotonic())
 

@@ -136,10 +136,10 @@ if [ "$DETECTOR" -eq 1 ]; then
   ensure_detector_env "$PY" "$ENV_DIR" "$WS_DIR" 0 "$SKIP_BUILD" || exit 1
 
   if ! has_launch_arg model_path; then
-    [ -f "$MODEL_PATH" ] || {
-      echo "ERROR: $MODEL_PATH not found; pass --model /abs/best.pt or model_path:=" >&2
+    if [ ! -f "$MODEL_PATH" ] && [ ! -d "$MODEL_PATH" ]; then
+      echo "ERROR: $MODEL_PATH not found; pass --model with a valid file or directory" >&2
       exit 1
-    }
+    fi
     ARGS+=("model_path:=$MODEL_PATH")
   fi
 fi
