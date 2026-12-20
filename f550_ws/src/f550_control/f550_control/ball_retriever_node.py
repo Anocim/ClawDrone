@@ -101,6 +101,13 @@ class BallRetrieverNode(Node):
             drop_height=float(param('drop_height', 1.2)),
             ground_height=float(param('ground_height', 0.2)),
             lost_speed_scale=float(param('lost_speed_scale', 0.5)),
+            align_tolerance=float(param('align_tolerance', 0.05)),
+            align_release=float(param('align_release', 0.2)),
+            align_tolerance_high=float(param('align_tolerance_high', 0.35)),
+            align_release_high=float(param('align_release_high', 0.55)),
+            align_high_height=float(param('align_high_height', 2.0)),
+            align_low_height=float(param('align_low_height', 1.0)),
+            ekf_max_updates=int(param('ekf_max_updates', 20)),
         )
         ball_diameter = float(param('ball_diameter', 0.066))
         drop_x = float(param('drop_x', 0.0))
@@ -162,7 +169,7 @@ class BallRetrieverNode(Node):
             VehicleLandDetected, '/fmu/out/vehicle_land_detected',
             self.land_callback, px4_qos)
         self.status_subscription = self.create_subscription(
-            VehicleStatus, '/fmu/out/vehicle_status',
+            VehicleStatus, '/fmu/out/vehicle_status_v4',
             self.status_callback, px4_qos)
         self.create_subscription(
             Detection2DArray, detections_topic, self.detections_callback, 10)
@@ -423,7 +430,10 @@ class BallRetrieverNode(Node):
         ekf_info = ''
         mem = self.planner.ball_memory.get(self.planner.locked_memory_id)
         if mem is not None:
-            ekf_info = f' ekf=({mem.world_n:+.2f}, {mem.world_e:+.2f})'
+            state = 'FROZEN' if mem.ekf.frozen else f'u={mem.ekf.updates}'
+            ekf_info = (
+                f' ekf=({mem.world_n:+.2f}, {mem.world_e:+.2f})[{state}]'
+            )
         self.get_logger().info(
             f'[{self.planner.state}] height(est)={self.planner.height.value:.2f}'
             f' m  height(px4)={px4_height:.2f} m  cmd NED=('

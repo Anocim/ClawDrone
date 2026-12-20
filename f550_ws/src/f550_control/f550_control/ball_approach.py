@@ -80,7 +80,7 @@ class BallPositionEKF:
     """2D NED world-position EKF with downward pinhole pixel measurements."""
 
     def __init__(self, north, east, init_std=0.6, process_var=0.002,
-                 pixel_std=22.0):
+                 pixel_std=22.0, max_updates=20):
         """Initialise state and diagonal covariance around ``(north, east)``."""
         self.north = float(north)
         self.east = float(east)
@@ -91,11 +91,13 @@ class BallPositionEKF:
         self.p11 = v0
         self.process_var = float(process_var)
         self.pixel_std = float(pixel_std)
+        self.max_updates = int(max_updates)
         self.updates = 1
+        self.frozen = self.max_updates > 0 and self.updates >= self.max_updates
 
     def predict(self, dt):
         """Inflate covariance slightly over elapsed time ``dt``."""
-        if dt <= 0.0:
+        if self.frozen or dt <= 0.0:
             return
         q = self.process_var * dt
         self.p00 += q
@@ -157,6 +159,8 @@ class BallPositionEKF:
     def update(self, obs, camera, height, heading, pos_ned,
                right_sign=1.0, forward_sign=1.0):
         """Fuse one pixel observation with Joseph-form covariance update."""
+        if self.frozen:
+            return
         res = self._innovation(
             obs, camera, height, heading, pos_ned, right_sign, forward_sign)
         if res is None:
@@ -196,6 +200,8 @@ class BallPositionEKF:
         self.p10 = sym
         self.p11 = max(np11, 1e-5)
         self.updates += 1
+        if self.max_updates > 0 and self.updates >= self.max_updates:
+            self.frozen = True
 
 
 @dataclass
@@ -351,6 +357,10 @@ class PlannerConfig:
     descend_speed: float = 0.15
     align_tolerance: float = 0.05
     align_release: float = 0.12
+    align_tolerance_high: float = 0.35
+    align_release_high: float = 0.55
+    align_high_height: float = 2.0
+    align_low_height: float = 1.0
     height_tolerance: float = 0.10
     xy_tolerance: float = 0.30
     transit_gate: float = 0.30
@@ -364,6 +374,7 @@ class PlannerConfig:
     ekf_process_var: float = 0.002
     ekf_pixel_std: float = 22.0
     ekf_gate_chi2: float = 16.0
+    ekf_max_updates: int = 20
     memory_merge_radius: float = 0.55
     memory_defer_sec: float = 5.0
     continue_from_memory: bool = True
@@ -376,6 +387,11 @@ class PlannerConfig:
         self.lost_speed_scale = clamp(self.lost_speed_scale, 0.1, 1.0)
         if self.align_release < self.align_tolerance:
             raise ValueError('align_release must be >= align_tolerance')
+        if self.align_release_high < self.align_tolerance_high:
+            raise ValueError(
+                'align_release_high must be >= align_tolerance_high')
+        if self.align_high_height < self.align_low_height:
+            raise ValueError('align_high_height must be >= align_low_height')
 
 
 class PickupPlanner:
@@ -511,6 +527,7 @@ class PickupPlanner:
                 init_std=init_std,
                 process_var=cfg.ekf_process_var,
                 pixel_std=cfg.ekf_pixel_std,
+                max_updates=cfg.ekf_max_updates,
             )
             self.ball_memory[mem_id] = RememberedBall(
                 memory_id=mem_id,
@@ -573,6 +590,22 @@ class PickupPlanner:
     def _height_reached(self, target_height):
         return abs(self.height.value - target_height) <= (
             self.config.height_tolerance)
+
+    def _align_thresholds(self):
+        """Return (enter_tol, release_tol) scaled by height above the ball."""
+        cfg = self.config
+        height = self.height.value
+        if height >= cfg.align_high_height:
+            return cfg.align_tolerance_high, cfg.align_release_high
+        if height <= cfg.align_low_height:
+            return cfg.align_tolerance, cfg.align_release
+        span = cfg.align_high_height - cfg.align_low_height
+        ratio = (height - cfg.align_low_height) / span
+        enter_tol = cfg.align_tolerance + ratio * (
+            cfg.align_tolerance_high - cfg.align_tolerance)
+        release_tol = cfg.align_release + ratio * (
+            cfg.align_release_high - cfg.align_release)
+        return enter_tol, release_tol
 
     def _enter(self, state, now):
         self.state = state
@@ -679,9 +712,10 @@ class PickupPlanner:
         east = mem.world_e - pos_ned[1]
         error = math.hypot(north, east)
 
-        if self.descending and error > cfg.align_release:
+        enter_tol, release_tol = self._align_thresholds()
+        if self.descending and error > release_tol:
             self.descending = False
-        elif not self.descending and error < cfg.align_tolerance:
+        elif not self.descending and error < enter_tol:
             self.descending = True
 
         if self.height.value <= cfg.grab_height:

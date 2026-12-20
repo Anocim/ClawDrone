@@ -90,7 +90,7 @@ class SafetyNode(Node):
             Bool, '/clawdrone/manual_activity', self._on_manual_activity, 10)
         self.create_subscription(
             VehicleLocalPosition,
-            '/fmu/out/vehicle_local_position',
+            '/fmu/out/vehicle_local_position_v1',
             self._on_local_position,
             sensor_qos,
         )
