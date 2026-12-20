@@ -69,6 +69,27 @@ class Observation:
     diameter_px: float
 
 
+@dataclass
+class RememberedBall:
+    """
+    Persistent world-frame (NED) record of a seen ball.
+
+    Entries are never deleted on timeout, missed detections or target switch;
+    they are removed only when the ball is picked up (``GRAB`` completed).
+    """
+
+    memory_id: str
+    track_id: str
+    world_n: float
+    world_e: float
+    last_seen: float
+    rel_north: float
+    rel_east: float
+    seen_pos_n: float
+    seen_pos_e: float
+    defer_until: float = 0.0
+
+
 @dataclass(frozen=True)
 class Command:
     """Velocity setpoint in NED (m/s); ``vd`` is positive downwards."""
@@ -205,6 +226,9 @@ class PlannerConfig:
     max_accel: float = 0.4
     height_gain: float = 0.3
     ground_height: float = 0.2
+    memory_merge_radius: float = 0.45
+    memory_defer_sec: float = 5.0
+    continue_from_memory: bool = True
 
     def __post_init__(self):
         """Enforce the 20 cm/s ceiling whatever the caller passes."""
@@ -231,6 +255,9 @@ class PickupPlanner:
         self.height = HeightEstimator(config.ground_height, config.height_gain)
         self.state = COMPLETE
         self.locked_id = None
+        self.locked_memory_id = None
+        self.ball_memory = {}
+        self._next_memory_id = 1
         self.command = Command()
         self.descending = False
         self._target = None
@@ -243,29 +270,111 @@ class PickupPlanner:
         self.height.reset(initial_height)
         self.state = TAKEOFF
         self.locked_id = None
+        self.locked_memory_id = None
+        self.ball_memory = {}
+        self._next_memory_id = 1
         self.command = Command()
         self.descending = False
         self._target = None
         self._lost_since = None
         self._pause_until = now
 
+    def _remember_observation(self, obs, now, heading, pos_ned):
+        """Store or update a ball in persistent memory (never expires)."""
+        north, east = ball_offset_ned(
+            obs, self.camera, self.height.value, heading,
+            self.right_sign, self.forward_sign)
+        world_n = pos_ned[0] + north
+        world_e = pos_ned[1] + east
+
+        match = None
+        for entry in self.ball_memory.values():
+            if entry.track_id == obs.track_id:
+                match = entry
+                break
+        if match is None:
+            best_dist = self.config.memory_merge_radius
+            for entry in self.ball_memory.values():
+                dist = math.hypot(entry.world_n - world_n, entry.world_e - world_e)
+                if dist <= best_dist:
+                    best_dist = dist
+                    match = entry
+
+        if match is not None:
+            match.track_id = obs.track_id
+            match.world_n = world_n
+            match.world_e = world_e
+            match.last_seen = now
+            match.rel_north = north
+            match.rel_east = east
+            match.seen_pos_n = pos_ned[0]
+            match.seen_pos_e = pos_ned[1]
+            return match
+
+        mem_id = f'mem_{self._next_memory_id}'
+        self._next_memory_id += 1
+        entry = RememberedBall(
+            memory_id=mem_id,
+            track_id=obs.track_id,
+            world_n=world_n,
+            world_e=world_e,
+            last_seen=now,
+            rel_north=north,
+            rel_east=east,
+            seen_pos_n=pos_ned[0],
+            seen_pos_e=pos_ned[1],
+        )
+        self.ball_memory[mem_id] = entry
+        return entry
+
     def on_detections(self, observations, now, heading, pos_ned):
         """Process one detector message (call whenever one arrives)."""
-        if self.state not in VISION_STATES:
+        if self.state not in VISION_STATES or not observations:
             return
-        target = pick_target(observations, self.camera, self.locked_id)
-        if target is None:
-            return
-        measured = estimate_height(
-            target.diameter_px, self.camera.fx, self.ball_diameter)
-        if measured is not None:
-            self.height.update(measured)
-        north, east = ball_offset_ned(
-            target, self.camera, self.height.value, heading,
-            self.right_sign, self.forward_sign)
-        self._target = {
-            'id': target.track_id, 'north': north, 'east': east,
-            'time': now, 'pos': (pos_ned[0], pos_ned[1])}
+
+        # Update height from the locked ball if visible, otherwise closest.
+        ref_obs = pick_target(observations, self.camera, self.locked_id)
+        if ref_obs is None and self.locked_memory_id in self.ball_memory:
+            locked_mem = self.ball_memory[self.locked_memory_id]
+            # Check if any observation is right over the locked memory position.
+            ref_obs = pick_target(observations, self.camera, locked_mem.track_id)
+        if ref_obs is None:
+            ref_obs = pick_target(observations, self.camera, None)
+        if ref_obs is not None:
+            measured = estimate_height(
+                ref_obs.diameter_px, self.camera.fx, self.ball_diameter)
+            if measured is not None:
+                self.height.update(measured)
+
+        # Remember ALL detected balls in persistent world-frame memory.
+        updated_entries = []
+        for obs in observations:
+            entry = self._remember_observation(obs, now, heading, pos_ned)
+            updated_entries.append((obs, entry))
+
+        # Keep locked target synced even if its tracker ID changed on reacquire.
+        active_entry = None
+        if self.locked_memory_id in self.ball_memory:
+            locked_entry = self.ball_memory[self.locked_memory_id]
+            if locked_entry.last_seen == now:
+                active_entry = locked_entry
+                self.locked_id = locked_entry.track_id
+        elif updated_entries:
+            closest_obs = pick_target(observations, self.camera, None)
+            for obs, entry in updated_entries:
+                if obs is closest_obs:
+                    active_entry = entry
+                    break
+
+        if active_entry is not None:
+            self._target = {
+                'id': active_entry.track_id,
+                'memory_id': active_entry.memory_id,
+                'north': active_entry.rel_north,
+                'east': active_entry.rel_east,
+                'time': now,
+                'pos': (active_entry.seen_pos_n, active_entry.seen_pos_e),
+            }
 
     def update(self, dt, now, pos_ned, flying=True):
         """Return the next :class:`Command`; call at a fixed rate."""
@@ -314,6 +423,33 @@ class PickupPlanner:
         self.state = state
         self._pause_until = now + self.config.pause
 
+    def _select_from_memory(self, now, pos_ned):
+        """
+        Pick the next target from persistent memory.
+
+        Prefers currently visible balls (not deferred), then non-deferred
+        remembered balls, and finally any remembered ball even if deferred.
+        """
+        if not self.ball_memory:
+            return None
+        entries = list(self.ball_memory.values())
+        fresh = [
+            e for e in entries
+            if now - e.last_seen <= self.config.obs_timeout
+        ]
+        ready_fresh = [e for e in fresh if now >= e.defer_until]
+        ready_all = [e for e in entries if now >= e.defer_until]
+        pool = ready_fresh or fresh or ready_all or entries
+        return min(
+            pool,
+            key=lambda e: math.hypot(e.world_n - pos_ned[0], e.world_e - pos_ned[1]),
+        )
+
+    def _mark_collected(self, memory_id):
+        """Remove a ball from memory ONLY once it has been picked up."""
+        if memory_id is not None:
+            self.ball_memory.pop(memory_id, None)
+
     # -------------------------------------------------------------- states
     def _takeoff(self, now, pos_ned):
         cfg = self.config
@@ -330,26 +466,52 @@ class PickupPlanner:
 
     def _search(self, now, pos_ned):
         cfg = self.config
-        target = self._fresh_target(now)
-        if target is not None:
-            self.locked_id = target['id']
+        chosen = self._select_from_memory(now, pos_ned)
+        if chosen is not None:
+            self.locked_memory_id = chosen.memory_id
+            self.locked_id = chosen.track_id
             self.descending = False
             self._lost_since = None
+            self._target = {
+                'id': chosen.track_id,
+                'memory_id': chosen.memory_id,
+                'north': chosen.rel_north,
+                'east': chosen.rel_east,
+                'time': chosen.last_seen,
+                'pos': (chosen.seen_pos_n, chosen.seen_pos_e),
+            }
             self._enter(ALIGN_DESCEND, now)
             return 0.0, 0.0, 0.0
         return 0.0, 0.0, self._vertical(cfg.search_height)
 
     def _align_descend(self, now, pos_ned):
         cfg = self.config
+        mem = self.ball_memory.get(self.locked_memory_id)
         target = self._fresh_target(now)
-        if target is None:
+        if target is None or (
+            mem is not None and target.get('memory_id') != mem.memory_id
+        ):
+            # Ball is currently not seen, but it STAYS in self.ball_memory.
             if self._lost_since is None:
                 self._lost_since = now
             self.descending = False
             if now - self._lost_since > cfg.lost_timeout:
+                if mem is not None:
+                    # Keep in memory; only defer briefly so another target can
+                    # be tried first if available.
+                    mem.defer_until = now + cfg.memory_defer_sec
                 self.locked_id = None
+                self.locked_memory_id = None
                 self._target = None
+                self._lost_since = None
                 self.state = SEARCH
+                return 0.0, 0.0, 0.0
+            if mem is not None:
+                # Fly toward the remembered world NED position to reacquire it.
+                north = mem.world_n - pos_ned[0]
+                east = mem.world_e - pos_ned[1]
+                vn, ve = self._horizontal(north, east)
+                return vn, ve, 0.0
             return 0.0, 0.0, 0.0
         self._lost_since = None
 
@@ -372,6 +534,11 @@ class PickupPlanner:
 
     def _grab(self, now, pos_ned):
         if now >= self._pause_until:
+            # Remove the ball from memory ONLY after pickup completes.
+            self._mark_collected(self.locked_memory_id)
+            self.locked_id = None
+            self.locked_memory_id = None
+            self._target = None
             self.state = GOTO_DROP
         return 0.0, 0.0, 0.0
 
@@ -409,7 +576,10 @@ class PickupPlanner:
 
     def _drop(self, now, pos_ned):
         if now >= self._pause_until:
-            self.state = RTL
+            if self.config.continue_from_memory and self.ball_memory:
+                self.state = SEARCH
+            else:
+                self.state = RTL
         return 0.0, 0.0, 0.0
 
     def _rtl(self, now, pos_ned):

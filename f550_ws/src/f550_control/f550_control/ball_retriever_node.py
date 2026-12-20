@@ -368,7 +368,7 @@ class BallRetrieverNode(Node):
             f'[{self.planner.state}] height(est)={self.planner.height.value:.2f}'
             f' m  height(px4)={px4_height:.2f} m  cmd NED=('
             f'{command.vn:+.2f}, {command.ve:+.2f}, {command.vd:+.2f}) m/s  '
-            f'ball={self.planner.locked_id}')
+            f'ball={self.planner.locked_id} mem={len(self.planner.ball_memory)}')
 
     def timer_callback(self):
         """Advance the mission only while this node owns PX4 commands."""
