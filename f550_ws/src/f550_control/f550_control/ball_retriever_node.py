@@ -243,7 +243,7 @@ class BallRetrieverNode(Node):
         if flying and self.position_received:
             seed = self.config.ground_height - self.current_pos[2]
         else:
-            seed = self.config.ground_height
+            seed = 0.0
         self.hold_yaw = self.heading
         self.planner.reset(max(seed, 0.0), time.monotonic())
         self.counter = 0
@@ -286,10 +286,12 @@ class BallRetrieverNode(Node):
                 2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
 
     def land_callback(self, msg):
-        """Track landing detection."""
+        """Track landing detection and force height to 0 m on ground."""
         self.landed = msg.landed
         self.land_received = True
-        if not msg.landed:
+        if msg.landed:
+            self.planner.height.reset(0.0)
+        else:
             self.has_taken_off = True
 
     def status_callback(self, msg):
@@ -316,7 +318,7 @@ class BallRetrieverNode(Node):
 
     def detections_callback(self, msg):
         """Feed the planner with the latest ball detections."""
-        if not self.active:
+        if not self.active or (self.land_received and self.landed):
             return
         self.planner.on_detections(
             observations_from_message(msg), time.monotonic(), self.heading,
@@ -373,11 +375,14 @@ class BallRetrieverNode(Node):
     def landing_callback_cycle(self):
         """Complete landing and disarming, then mark the mission complete."""
         if self.has_taken_off and self.landed:
+            self.planner.height.reset(0.0)
             if self.status_received and not self.armed:
                 self.planner.state = COMPLETE
                 self.get_logger().info(
-                    'Landing and disarming confirmed. Mission complete. '
-                    'Toggle m away and back to run it again.')
+                    'Landing and disarming confirmed '
+                    f'(height(est)={self.planner.height.value:.2f} m). '
+                    'Mission complete. Toggle m away and back to run it '
+                    'again.')
                 return
             if (self.status_received and self.armed
                     and self.disarm_counter % 10 == 0):
@@ -400,12 +405,15 @@ class BallRetrieverNode(Node):
     def grab_landing_cycle(self):
         """Land over the ball via PX4 Auto Land, disarm and wait for key."""
         if self.has_taken_off and self.landed:
+            self.planner.height.reset(0.0)
             if self.status_received and not self.armed:
                 self.planner.on_grab_landed(time.monotonic())
                 self.wait_log_counter = 0
                 self.get_logger().info(
-                    'Landed and disarmed over ball. Press "t" in the safety '
-                    'terminal to take off and continue to drop-off.')
+                    'Landed and disarmed over ball '
+                    f'(height(est)={self.planner.height.value:.2f} m). '
+                    'Press "t" in the safety terminal to take off and '
+                    'continue to drop-off.')
                 return
             if (self.status_received and self.armed
                     and self.disarm_counter % 10 == 0):
@@ -454,9 +462,12 @@ class BallRetrieverNode(Node):
             return
 
         if self.planner.state == WAIT_TAKEOFF:
+            self.planner.height.reset(0.0)
             if self.wait_log_counter % 50 == 0:
                 self.get_logger().info(
-                    '[WAIT_TAKEOFF] Disarmed on ground. Press "t" to take off.')
+                    '[WAIT_TAKEOFF] Disarmed on ground '
+                    f'(height(est)={self.planner.height.value:.2f} m). '
+                    'Press "t" to take off.')
             self.wait_log_counter += 1
             return
 
@@ -464,7 +475,9 @@ class BallRetrieverNode(Node):
             self.landing_callback_cycle()
             return
 
-        if self.height_source == 'px4' and self.position_received:
+        if self.land_received and self.landed:
+            self.planner.height.reset(0.0)
+        elif self.height_source == 'px4' and self.position_received:
             self.planner.height.reset(
                 self.config.ground_height - self.current_pos[2])
 

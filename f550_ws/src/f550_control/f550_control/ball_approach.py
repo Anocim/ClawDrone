@@ -437,6 +437,7 @@ class PickupPlanner:
     def on_grab_landed(self, now):
         """Transition from ``GRAB_LAND`` to ``WAIT_TAKEOFF`` once disarmed."""
         if self.state == GRAB_LAND:
+            self.height.reset(0.0)
             self.state = WAIT_TAKEOFF
             self.command = Command()
             self._pause_until = now
@@ -451,7 +452,7 @@ class PickupPlanner:
         self._target = None
         self._lost_since = None
         self.descending = False
-        self.height.reset(self.config.ground_height)
+        self.height.reset(0.0)
         self.command = Command()
         self.state = GOTO_DROP
         self._pause_until = now
