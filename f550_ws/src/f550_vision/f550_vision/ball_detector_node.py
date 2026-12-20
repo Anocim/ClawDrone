@@ -5,9 +5,9 @@ Ported from ``hybrid_tracker.py`` to ROS 2:
   * Fast OpenCV HSV + shape tracking runs on every incoming camera frame.
   * YOLO runs in a background thread on the latest frame and confirms or
     rejects OpenCV tracks against the exact frame history snapshot.
-  * Confirmed tracks (and YOLO-only fallback detections) are published as
-    ``vision_msgs/Detection2DArray`` on ``detections_topic``, alongside
-    annotated images, HSV mask, and JSON hybrid status.
+  * Confirmed tracks (and persistent YOLO-only fallback detections) are
+    published as ``vision_msgs/Detection2DArray`` on ``detections_topic``,
+    alongside annotated images, HSV mask, and JSON hybrid status.
 """
 
 import json
@@ -17,10 +17,10 @@ import threading
 import time
 
 import numpy as np
+from rcl_interfaces.msg import ParameterDescriptor
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from rcl_interfaces.msg import ParameterDescriptor
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
 from vision_msgs.msg import Detection2D, Detection2DArray, ObjectHypothesisWithPose
@@ -77,8 +77,8 @@ def _load_yolo_model(model_path, imgsz, yolo_threads):
         _net_cls = ncnn.Net
 
         class _LimitedNet(_net_cls):
-            def __init__(self, *a, **k):
-                super().__init__(*a, **k)
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
                 self.opt.num_threads = yolo_threads
 
         ncnn.Net = _LimitedNet
@@ -117,7 +117,7 @@ class BallDetectorNode(Node):
         mask_topic = param('mask_topic', '/camera_down/mask')
         status_topic = param('status_topic', '/camera_down/hybrid_status')
 
-        self._conf = float(param('conf_threshold', 0.75))
+        self._conf = float(param('conf_threshold', 0.5))
         self._imgsz = int(param('imgsz', 640))
         self._device = param('device', '')
         max_rate_hz = float(param('max_rate_hz', 30.0))
@@ -128,6 +128,14 @@ class BallDetectorNode(Node):
         proc_scale = float(param('proc_scale', 0.5))
         target_rel_x = float(param('target_rel_x', 0.67))
         target_rel_y = float(param('target_rel_y', 0.50))
+        confirm_ttl = float(param('confirm_ttl', 6.0))
+        yolo_only_ttl = float(param('yolo_only_ttl', 2.5))
+        reacquire_time = float(param('reacquire_time', 3.0))
+        reacquire_dist = float(param('reacquire_dist', 180.0))
+        reject_after = int(param('reject_after', 6))
+        min_radius = float(param('min_radius', 3.0))
+        min_circularity = float(param('min_circularity', 0.40))
+        min_fill = float(param('min_fill', 0.40))
 
         if not 0.0 < self._conf <= 1.0:
             raise ValueError('conf_threshold must be in (0, 1]')
@@ -140,7 +148,7 @@ class BallDetectorNode(Node):
         ):
             raise ValueError(
                 f"model_path {model_path!r} does not exist; "
-                "pass a valid model file or directory"
+                'pass a valid model file or directory'
             )
         self._min_period = 1.0 / max_rate_hz
 
@@ -157,7 +165,15 @@ class BallDetectorNode(Node):
 
         self._fusion = HybridBallFusion(
             proc_scale=proc_scale,
+            min_radius=min_radius,
+            min_circularity=min_circularity,
+            min_fill=min_fill,
             target_rel=(target_rel_x, target_rel_y),
+            confirm_ttl=confirm_ttl,
+            reject_after=reject_after,
+            yolo_only_ttl=yolo_only_ttl,
+            reacquire_time=reacquire_time,
+            reacquire_dist=reacquire_dist,
             allow_unconfirmed=allow_unconfirmed,
             default_label=default_label,
         )
@@ -197,7 +213,10 @@ class BallDetectorNode(Node):
         while not self._stop_event.is_set():
             with self._frame_cond:
                 self._frame_cond.wait_for(
-                    lambda: self._latest_seq != last_seq or self._stop_event.is_set(),
+                    lambda: (
+                        self._latest_seq != last_seq
+                        or self._stop_event.is_set()
+                    ),
                     timeout=0.2,
                 )
                 if self._stop_event.is_set():
@@ -215,7 +234,7 @@ class BallDetectorNode(Node):
                 conf=self._conf,
                 device=self._device or None,
                 verbose=False,
-                max_det=5,
+                max_det=8,
             )[0]
             ms = (time.perf_counter() - ts) * 1000.0
             boxes = result.boxes

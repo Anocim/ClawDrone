@@ -35,16 +35,18 @@ from rclpy.qos import (
     ReliabilityPolicy,
 )
 from sensor_msgs.msg import CameraInfo
-from std_msgs.msg import String
+from std_msgs.msg import Bool, String
 from vision_msgs.msg import Detection2DArray
 
 from f550_control.ball_approach import (
     Camera,
     COMPLETE,
+    GRAB_LAND,
     LANDING,
     Observation,
     PickupPlanner,
     PlannerConfig,
+    WAIT_TAKEOFF,
 )
 from f550_control.control_mode import BALL_RETRIEVER
 
@@ -94,10 +96,11 @@ class BallRetrieverNode(Node):
         config = PlannerConfig(
             max_speed=float(param('max_speed', 0.20)),
             search_height=float(param('search_height', 3.0)),
-            grab_height=float(param('grab_height', 0.0)),
+            grab_height=float(param('grab_height', 0.5)),
             transit_height=float(param('transit_height', 2.0)),
             drop_height=float(param('drop_height', 1.2)),
             ground_height=float(param('ground_height', 0.2)),
+            lost_speed_scale=float(param('lost_speed_scale', 0.5)),
         )
         ball_diameter = float(param('ball_diameter', 0.066))
         drop_x = float(param('drop_x', 0.0))
@@ -142,6 +145,8 @@ class BallRetrieverNode(Node):
         )
         self.create_subscription(
             String, '/clawdrone/control_mode', self._on_control_mode, latched)
+        self.create_subscription(
+            Bool, '/clawdrone/takeoff_trigger', self._on_takeoff_trigger, 10)
         self.position_subscriptions = [
             self.create_subscription(
                 VehicleLocalPosition, topic, self.position_callback, px4_qos)
@@ -181,13 +186,15 @@ class BallRetrieverNode(Node):
         self.log_counter = 0
         self.landing_counter = 0
         self.disarm_counter = 0
+        self.wait_log_counter = 0
         self.last_update = time.monotonic()
         self.timer = self.create_timer(self.TIMER_PERIOD, self.timer_callback)
         self.get_logger().info(
             f'Mission ready (velocity control, max {config.max_speed:.2f} '
             f'm/s, height from {self.height_source}). Search height '
-            f'{config.search_height} m; drop-off NED={self.planner.drop_ned}. '
-            'Waiting for ball_retriever mode.')
+            f'{config.search_height} m; grab_land={config.grab_height} m; '
+            f'drop-off NED={self.planner.drop_ned}. Waiting for '
+            'ball_retriever mode.')
 
     # ------------------------------------------------------------ arbitration
     def _on_control_mode(self, msg):
@@ -202,6 +209,27 @@ class BallRetrieverNode(Node):
             self.get_logger().info(
                 f'Mission paused: control mode changed to {msg.data}')
 
+    def _on_takeoff_trigger(self, msg):
+        """Take off again when key ``t`` is pressed after grab landing."""
+        if not msg.data or not self.active:
+            return
+        if self.planner.state != WAIT_TAKEOFF:
+            self.get_logger().info(
+                f'Takeoff key ignored in state {self.planner.state}')
+            return
+        now = time.monotonic()
+        if self.planner.trigger_takeoff(now):
+            self.counter = 0
+            self.landing_counter = 0
+            self.disarm_counter = 0
+            self.wait_log_counter = 0
+            self.has_taken_off = False
+            self.hold_yaw = self.heading
+            self.last_update = now
+            self.get_logger().info(
+                'Takeoff key received: arming and climbing to transit height '
+                'for drop-off.')
+
     def restart_mission(self):
         """Restart from take-off to the search height over this position."""
         flying = self.land_received and not self.landed
@@ -214,6 +242,7 @@ class BallRetrieverNode(Node):
         self.counter = 0
         self.landing_counter = 0
         self.disarm_counter = 0
+        self.wait_log_counter = 0
         self.has_taken_off = flying
         self.last_update = time.monotonic()
         self.get_logger().info(
@@ -361,14 +390,46 @@ class BallRetrieverNode(Node):
             self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
         self.landing_counter += 1
 
+    def grab_landing_cycle(self):
+        """Land over the ball via PX4 Auto Land, disarm and wait for key."""
+        if self.has_taken_off and self.landed:
+            if self.status_received and not self.armed:
+                self.planner.on_grab_landed(time.monotonic())
+                self.wait_log_counter = 0
+                self.get_logger().info(
+                    'Landed and disarmed over ball. Press "t" in the safety '
+                    'terminal to take off and continue to drop-off.')
+                return
+            if (self.status_received and self.armed
+                    and self.disarm_counter % 10 == 0):
+                self.publish_vehicle_command(
+                    VehicleCommand.VEHICLE_CMD_COMPONENT_ARM_DISARM, param1=0.0)
+            self.disarm_counter += 1
+            return
+
+        if (self.status_received
+                and self.nav_state == VehicleStatus.NAVIGATION_STATE_AUTO_LAND):
+            return
+
+        self.publish_offboard_mode()
+        self.publish_velocity(0.0, 0.0, 0.0)
+        if self.landing_counter % 10 == 0:
+            self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+        self.landing_counter += 1
+
     def log_status(self, command):
         """Log state, estimated height and the PX4 height for comparison."""
         px4_height = self.config.ground_height - self.current_pos[2]
+        ekf_info = ''
+        mem = self.planner.ball_memory.get(self.planner.locked_memory_id)
+        if mem is not None:
+            ekf_info = f' ekf=({mem.world_n:+.2f}, {mem.world_e:+.2f})'
         self.get_logger().info(
             f'[{self.planner.state}] height(est)={self.planner.height.value:.2f}'
             f' m  height(px4)={px4_height:.2f} m  cmd NED=('
             f'{command.vn:+.2f}, {command.ve:+.2f}, {command.vd:+.2f}) m/s  '
-            f'ball={self.planner.locked_id} mem={len(self.planner.ball_memory)}')
+            f'ball={self.planner.locked_id} '
+            f'mem={len(self.planner.ball_memory)}{ekf_info}')
 
     def timer_callback(self):
         """Advance the mission only while this node owns PX4 commands."""
@@ -377,6 +438,17 @@ class BallRetrieverNode(Node):
         now = time.monotonic()
         dt = min(max(now - self.last_update, 0.0), self.MAX_DT)
         self.last_update = now
+
+        if self.planner.state == GRAB_LAND:
+            self.grab_landing_cycle()
+            return
+
+        if self.planner.state == WAIT_TAKEOFF:
+            if self.wait_log_counter % 50 == 0:
+                self.get_logger().info(
+                    '[WAIT_TAKEOFF] Disarmed on ground. Press "t" to take off.')
+            self.wait_log_counter += 1
+            return
 
         if self.planner.state == LANDING:
             self.landing_callback_cycle()
@@ -395,10 +467,14 @@ class BallRetrieverNode(Node):
         if self.planner.state != previous_state:
             self.get_logger().info(
                 f'State {previous_state} -> {self.planner.state}')
-            if self.planner.state == 'GRAB':
-                self.get_logger().warning(
-                    'Reached the grab height. No sensor or controlled '
-                    'gripper: pickup is NOT confirmed. Pausing.')
+            if self.planner.state == GRAB_LAND:
+                self.landing_counter = 0
+                self.disarm_counter = 0
+                self.get_logger().info(
+                    f'Reached grab height ({self.config.grab_height:.2f} m). '
+                    'Requesting PX4 Auto Land.')
+                self.publish_vehicle_command(VehicleCommand.VEHICLE_CMD_NAV_LAND)
+                return
             elif self.planner.state == 'DROP':
                 self.get_logger().warning(
                     'Reached the drop height. No controlled release '

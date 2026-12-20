@@ -81,6 +81,8 @@ class SafetyNode(Node):
             Float32MultiArray, '/clawdrone/hold_position', latched)
         self._command_publisher = self.create_publisher(
             VehicleCommand, '/fmu/in/vehicle_command', 10)
+        self._takeoff_publisher = self.create_publisher(
+            Bool, '/clawdrone/takeoff_trigger', 10)
 
         self.create_subscription(
             Bool, '/emergency_override', self._on_emergency_override, 10)
@@ -101,7 +103,7 @@ class SafetyNode(Node):
             self._publish_posctl()
         self.get_logger().info(
             f'Safety node active. Mode={self._arbiter.mode}. '
-            f'Keys: m=switch, e=POSCTL, h=hold, q=quit')
+            f'Keys: m=switch, t=takeoff, e=POSCTL, h=hold, q=quit')
 
         self._keyboard_thread = None
         if self._keyboard_enabled:
@@ -171,6 +173,7 @@ class SafetyNode(Node):
         print('\n' + '=' * 60)
         print(' F550 SAFETY / CONTROL ARBITER')
         print(' m                  : switch offboard <-> ball_retriever')
+        print(' t                  : take off after grab landing')
         print(' e                  : emergency, send POSCTL to PX4')
         print(' h                  : hold current position with offboard_node')
         print(' arrows / w / s / c : manual flight keys')
@@ -181,6 +184,8 @@ class SafetyNode(Node):
         """Handle one key press according to the current mode."""
         if key == 'm':
             self._record(self._arbiter.toggle())
+        elif key == 't':
+            self._publish_takeoff_trigger()
         elif key == 'e':
             self._record(self._arbiter.emergency('emergency_key'))
             self._publish_posctl()
@@ -191,6 +196,13 @@ class SafetyNode(Node):
         elif key in ('\x1b[A', '\x1b[B', '\x1b[C', '\x1b[D', 'w', 's', 'c'):
             self._record(self._arbiter.manual_activity('keyboard'))
             self._publish_manual_key(key)
+
+    def _publish_takeoff_trigger(self):
+        """Trigger autonomous take-off after a grab landing."""
+        self._takeoff_publisher.publish(Bool(data=True))
+        message = 'Takeoff trigger sent (/clawdrone/takeoff_trigger)'
+        self.get_logger().info(message)
+        self._events_publisher.publish(String(data=message))
 
     def _try_hold(self):
         """Enter hold mode only when a valid current position is available."""
