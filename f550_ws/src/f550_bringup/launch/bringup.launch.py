@@ -78,11 +78,18 @@ def _launch_setup(context):
             f'control={control}, safety={safety}, '
             f'telemetry={_value(context, "telemetry")}')]
 
+    if control and not detector:
+        actions.append(LogInfo(
+            msg='WARNING: ball_retriever needs the ball detector '
+                '(--detector / detector:=true with a camera variant). '
+                'Without it the mission only hovers at the search height.'))
+
     if control:
         mission_parameters = {
             name: _float_param(name)
-            for name in ('ball_x', 'ball_y', 'ball_z',
-                         'drop_x', 'drop_y', 'drop_z')
+            for name in ('drop_x', 'drop_y', 'drop_height', 'search_height',
+                         'grab_height', 'transit_height', 'ball_diameter',
+                         'max_speed')
         }
         actions.extend([
             Node(

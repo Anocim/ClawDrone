@@ -23,7 +23,7 @@
 #   --no-window        Keep the viewer headless (FPS logs only).
 #   -h, --help         Show this help.
 #
-#   Any other argument is forwarded to ros2 launch, e.g. ball_x:=2.0.
+#   Any other argument is forwarded to ros2 launch, e.g. drop_x:=5.0.
 #   PX4 SITL, Gazebo and MicroXRCEAgent must already be running.
 # =============================================================================
 set -euo pipefail

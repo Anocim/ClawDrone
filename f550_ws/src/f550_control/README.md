@@ -1,8 +1,10 @@
 # f550_control
 
 Python ROS 2 nodes that command the F550 in offboard mode. This package
-publishes PX4 commands; it does not depend on `f550_vision` or `f550_monitor`.
-Interfaces come from the vendored `px4_msgs`.
+publishes PX4 commands; it does not depend on the `f550_vision` or
+`f550_monitor` packages, but `ball_retriever_node` consumes the
+`vision_msgs/Detection2DArray` and `CameraInfo` topics that `f550_vision`
+publishes. Interfaces come from the vendored `px4_msgs`.
 
 Since the bringup update, the three nodes form a single arbitration system:
 `safety_node` owns the keyboard and the active mode, while the two control nodes
@@ -15,7 +17,7 @@ publish to `/fmu/in/...` only when selected. See the
 |---|---|---|
 | `safety_node` | `safety_node` | Owns the terminal keyboard, arbitrates `offboard` / `ball_retriever` / `emergency` / `emergency_hold`, forwards flight keys and publishes the mode and transition log |
 | `offboard_node` | `offboard_hybrid_control` | Publishes OFFBOARD mode and position setpoints at 10 Hz. Requests OFFBOARD and arms in `offboard`; freezes at a captured position in `emergency_hold`; stays silent otherwise |
-| `ball_retriever_node` | `ball_retriever_node` | Timed mission: climbs to transit altitude, flies to ball and drop-off coordinates, lands and disarms. Coordinates come from ROS parameters; the node never blocks on `input()` |
+| `ball_retriever_node` | `ball_retriever_node` | Vision-guided mission under **velocity control** (max 20 cm/s): climbs to a search height, centres over the closest detected ball, descends vertically, carries it to the drop-off, returns and lands. No ball coordinates; the node never blocks on `input()` |
 
 ## Control states and keyboard
 
@@ -53,8 +55,8 @@ for a deterministic position hold.
 
 | Direction | Topic | Type |
 |---|---|---|
-| Publish (active controller) | `/fmu/in/offboard_control_mode` | `px4_msgs/msg/OffboardControlMode` |
-| Publish (active controller) | `/fmu/in/trajectory_setpoint` | `px4_msgs/msg/TrajectorySetpoint` |
+| Publish (active controller) | `/fmu/in/offboard_control_mode` | `px4_msgs/msg/OffboardControlMode` (`ball_retriever`: velocity only) |
+| Publish (active controller) | `/fmu/in/trajectory_setpoint` | `px4_msgs/msg/TrajectorySetpoint` (`ball_retriever`: velocity, position NaN) |
 | Publish (active controller or safety) | `/fmu/in/vehicle_command` | `px4_msgs/msg/VehicleCommand` |
 | Publish (safety) | `/clawdrone/control_mode` | `std_msgs/msg/String` (latched) |
 | Publish (safety) | `/clawdrone/control_events` | `std_msgs/msg/String` |
@@ -65,6 +67,8 @@ for a deterministic position hold.
 | Subscribe (optional, safety) | `joy_topic` | `sensor_msgs/msg/Joy` |
 | Subscribe (offboard) | `/clawdrone/control_mode`, `/clawdrone/manual_cmd`, `/clawdrone/hold_position` | see above |
 | Subscribe (mission) | `/clawdrone/control_mode` | `std_msgs/msg/String` (latched) |
+| Subscribe (mission) | `/camera_down/detections` | `vision_msgs/msg/Detection2DArray` |
+| Subscribe (mission) | `/camera_down/camera_info` | `sensor_msgs/msg/CameraInfo` (sensor QoS) |
 | Subscribe (mission) | `/fmu/out/vehicle_local_position`, `/fmu/out/vehicle_local_position_v1` | `px4_msgs/msg/VehicleLocalPosition` |
 | Subscribe (mission) | `/fmu/out/vehicle_odometry` | `px4_msgs/msg/VehicleOdometry` |
 | Subscribe (mission) | `/fmu/out/vehicle_land_detected` | `px4_msgs/msg/VehicleLandDetected` |
@@ -97,18 +101,60 @@ ros2 topic pub /clawdrone/manual_activity std_msgs/msg/Bool '{data: true}' --onc
 
 | Parameter | Type | Default | Meaning |
 |---|---|---|---|
-| `ball_x`, `ball_y` | double | `0.0` | Ball position in Gazebo world ENU coordinates |
-| `ball_z` | double | `0.0` | Ball height in PX4 NED coordinates |
+| `max_speed` | double | `0.20` | Speed limit (m/s) on the 3D velocity vector; values above 0.20 are clamped |
+| `search_height` | double | `1.5` | Height where the closest ball is looked for (m) |
+| `grab_height` | double | `0.35` | Camera height above the ball where the descent stops (m) |
+| `transit_height` | double | `2.0` | Height used to carry the ball (m) |
 | `drop_x`, `drop_y` | double | `0.0` | Drop-off position in Gazebo world ENU coordinates |
-| `drop_z` | double | `0.0` | Drop-off height in PX4 NED coordinates |
+| `drop_height` | double | `1.2` | Drop-off height above the ground (m, positive up) |
+| `ball_diameter` | double | `0.066` | Real ball diameter (m) used to estimate height |
+| `ground_height` | double | `0.2` | Camera height above the ground when landed (m); seeds the estimate |
+| `height_source` | string | `vision` | `vision` (ball size) or `px4` (local position, for validation) |
+| `camera_right_sign`, `camera_forward_sign` | double | `1.0` | Set to `-1.0` if the image axes are mirrored for your camera mounting |
+| `detections_topic`, `camera_info_topic` | string | `/camera_down/...` | Input topics |
 
 `offboard_node` has no parameters. Speeds, tolerances and the 0.5 m keyboard
 step are class constants.
 
 Gazebo uses ENU (X east, Y north) while PX4 setpoints use NED (X north, Y east).
-`ball_retriever_node` swaps X and Y internally. Z is always supplied in NED,
-where positive values point down. See the
+`ball_retriever_node` swaps X and Y internally for the drop-off. Its velocity
+setpoints are NED (positive `vz` is down) and every height parameter is a
+positive-up distance in metres. See the
 [world coordinate conventions](../../../px4-f550-gz/worlds/README.md#coordinate-frames).
+
+## Vision-guided velocity mission
+
+All logic lives in the ROS-free module `f550_control/ball_approach.py`
+(`PickupPlanner`); the node only wires topics and PX4 messages.
+
+| State | Behaviour |
+|---|---|
+| `TAKEOFF` | Climb vertically to `search_height` |
+| `SEARCH` | Hover at `search_height` until a ball is detected, then lock the closest one (nearest to the image centre) |
+| `ALIGN_DESCEND` | Horizontal P-control on the ball offset; descends only while the error is below 5 cm (hysteresis: stops again above 12 cm) until `grab_height` |
+| `GRAB` | 5 s pause (no gripper feedback) |
+| `GOTO_DROP` / `DESCEND_DROP` / `DROP` | Climb to `transit_height`, fly to the drop-off, descend to `drop_height`, 5 s pause |
+| `RTL` / `LANDING` | Climb, fly back to the origin, then request PX4 `NAV_LAND` |
+
+If the locked ball is lost for more than 1 s the planner returns to `SEARCH`.
+
+**Speed limit.** Every setpoint is clamped to 0.20 m/s as the norm of the 3D
+vector (so a diagonal move is slower per axis) and acceleration limited to
+0.4 m/s². `max_speed` can only lower the limit.
+
+**Height without a reference.** The camera-to-ball distance is
+`height = fx * ball_diameter / bbox_diameter_px`, using `fx` from `CameraInfo`
+(or the `mono_cam` defaults, 1280x960 and 1.74 rad, until it arrives). It is
+blended with dead reckoning of the commanded climb rate (gain 0.3, isolated
+outliers rejected). After the grab only dead reckoning is used, because the
+held ball sits at a fixed distance from the camera. `height_source:=px4` swaps
+in PX4's local position so the vision estimate can be compared with it; the
+node logs both once per second.
+
+**Ball offset.** Pixel offsets are scaled by the estimated height, rotated by
+the vehicle heading into NED, and corrected for the distance flown since the
+frame was captured. The camera is assumed to have the top of the image toward
+the nose; use `camera_forward_sign` / `camera_right_sign` if not.
 
 ## Build and run
 
@@ -119,11 +165,10 @@ three nodes with the correct parameters:
 # From f550_ws/, with PX4 and MicroXRCEAgent already running:
 scripts/run_bringup.sh --variant f550
 
-# Start directly in the autonomous mission:
-scripts/run_bringup.sh --variant f550 \
-  --initial-mode ball_retriever \
-  ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
-  drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
+# Start directly in the autonomous mission (needs the camera variant and detector):
+scripts/run_bringup.sh --variant f550_mono_cam_down --initial-mode ball_retriever \
+  --detector --model "$PWD/models/best.pt" \
+  drop_x:=5.0 drop_y:=1.0 drop_height:=1.2
 ```
 
 Manual launch is still possible:
@@ -154,15 +199,20 @@ colcon test --packages-select f550_control
 
 `test_control_mode.py` checks toggling, emergency, hold, automatic manual
 takeover, the legacy override trigger and one-publisher-per-state gating.
+`test_ball_approach.py` covers the height formula, image-to-NED mapping, target
+selection, speed limiting and closed-loop runs of the planner against a
+simulated camera and vehicle (including the 20 cm/s ceiling).
 
 ## Notes and limitations
 
 - Control nodes stay silent until safety publishes a mode. Running
   `offboard_node` alone no longer arms the vehicle; use the bringup launch.
-- `ball_retriever_node` does not detect balls and has no gripper feedback:
-  pickup and drop-off are timed pauses, and neither is confirmed by a sensor.
-- Returning to `ball_retriever` after a takeover restarts the mission. It first
-  climbs to `z = -5.0` NED, then flies to the ball coordinates.
+- `ball_retriever_node` needs the detector (`--detector`) and a camera variant.
+  Without detections it climbs to `search_height` and hovers there.
+- Pickup and drop-off are still timed 5 s pauses; neither is confirmed by a
+  sensor because the gripper is not simulated.
+- Returning to `ball_retriever` after a takeover restarts the mission. It climbs
+  to `search_height` over the current position and searches again.
 - `emergency_hold` reuses `offboard_node` deliberately as a temporary holder.
   It relies on the latest local-position estimate.
 - The Joy hook only converts stick/button activity into manual takeover. It

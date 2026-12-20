@@ -24,9 +24,9 @@ scripts/run_bringup.sh --variant f550
 scripts/run_bringup.sh --variant f550_mono_cam_down
 scripts/run_bringup.sh --variant f550_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
-scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
-  ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
-  drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
+scripts/run_bringup.sh --variant f550_mono_cam_down --initial-mode ball_retriever \
+  --detector --model "$PWD/models/best.pt" \
+  drop_x:=5.0 drop_y:=1.0 drop_height:=1.2
 
 scripts/run_bringup.sh --check    # report environment problems, no build/launch
 scripts/run_bringup.sh --no-build # use the existing install space

@@ -16,7 +16,7 @@ class Track:
 class BallTracker:
     """Associate detections with tracks using nearest-center matching."""
 
-    def __init__(self, max_distance_px=100.0, max_missed=5):
+    def __init__(self, max_distance_px=100.0, max_missed=10):
         self.max_distance_px = max_distance_px
         self.max_missed = max_missed
         self.tracks = {}

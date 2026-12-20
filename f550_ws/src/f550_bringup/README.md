@@ -41,10 +41,10 @@ scripts/run_bringup.sh --variant f550_mono_cam_down
 scripts/run_bringup.sh --variant f550_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
 
-# Autonomous mission with explicit coordinates.
-scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
-  ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
-  drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
+# Autonomous mission: no ball coordinates, the camera finds the closest ball.
+scripts/run_bringup.sh --variant f550_mono_cam_down --initial-mode ball_retriever \
+  --detector --model "$PWD/models/best.pt" \
+  drop_x:=5.0 drop_y:=1.0 drop_height:=1.2
 ```
 
 Direct launch, after building and sourcing manually:
@@ -106,10 +106,13 @@ All arguments can be used with any launch file. `run_bringup.sh` options such as
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `ball_x`, `ball_y` | `0.0` | Ball position in Gazebo world ENU coordinates (East, North) |
-| `ball_z` | `0.0` | Ball height in PX4 NED coordinates (positive down) |
 | `drop_x`, `drop_y` | `0.0` | Drop-off position in Gazebo world ENU coordinates |
-| `drop_z` | `0.0` | Drop-off height in PX4 NED coordinates |
+| `drop_height` | `1.2` | Drop-off height above the ground, m (positive up) |
+| `search_height` | `1.5` | Height where the closest ball is searched, m |
+| `grab_height` | `0.35` | Camera height above the ball where the descent stops, m |
+| `transit_height` | `2.0` | Height used to carry the ball, m |
+| `ball_diameter` | `0.066` | Real ball diameter, m (tennis 0.066, padel 0.065) |
+| `max_speed` | `0.20` | Autonomous speed limit, m/s (values above 0.20 are clamped) |
 
 ### Camera and detector
 
@@ -168,8 +171,8 @@ the same topic, or `joy_topic` can be set so safety reads `sensor_msgs/msg/Joy`
 directly. Any axis beyond `joy_deadzone` or any pressed button triggers takeover.
 
 Returning to `ball_retriever` after a takeover **restarts** the mission: climb
-to `z = -5.0` NED, fly to the ball coordinates, then begin a fresh pickup
-cycle. It does not resume the interrupted step.
+to `search_height`, pick the closest ball seen by the camera, then begin a fresh
+pickup cycle. `ball_retriever` needs the camera variant and `--detector`. It does not resume the interrupted step.
 
 ## Topics
 

@@ -211,9 +211,9 @@ scripts/run_bringup.sh --variant f550_mono_cam_down \
   --detector --model "$PWD/models/best.pt"
 
 # Start directly in the autonomous mission.
-scripts/run_bringup.sh --variant f550 --initial-mode ball_retriever \
-  ball_x:=2.0 ball_y:=1.0 ball_z:=-0.5 \
-  drop_x:=5.0 drop_y:=1.0 drop_z:=-0.5
+scripts/run_bringup.sh --variant f550_mono_cam_down --initial-mode ball_retriever \
+  --detector --model "$PWD/models/best.pt" \
+  drop_x:=5.0 drop_y:=1.0 drop_height:=1.2
 ```
 
 The camera variant must match the PX4 target from terminal 2. Use
@@ -276,7 +276,7 @@ frames as soon as they arrive, regardless of launch order.
 | `-h`, `--help` | — | Show the script help |
 
 Any other argument is forwarded to `ros2 launch`, for example
-`ball_x:=2.0`, `conf_threshold:=0.3` or `model_path:=/abs/best.pt`. An explicit
+`drop_x:=2.0`, `conf_threshold:=0.3` or `model_path:=/abs/best.pt`. An explicit
 `model_path:=...` takes precedence over `--model`.
 
 ## Manual alternative (one terminal per process)
@@ -348,10 +348,13 @@ Main entry point. Accepts every argument below, including when called through
 | `keyboard` | `true` | Allow the safety node to read `/dev/tty` |
 | `joy_topic` | `''` | Optional `sensor_msgs/msg/Joy` topic for future RC input |
 | `joy_deadzone` | `0.2` | Axis threshold for manual joystick activity |
-| `ball_x`, `ball_y` | `0.0` | Ball position in Gazebo ENU (east, north) |
-| `ball_z` | `0.0` | Ball height in PX4 NED (positive down) |
 | `drop_x`, `drop_y` | `0.0` | Drop-off position in Gazebo ENU |
-| `drop_z` | `0.0` | Drop-off height in PX4 NED |
+| `drop_height` | `1.2` | Drop-off height above the ground, m (positive up) |
+| `search_height` | `1.5` | Height where the closest ball is searched, m |
+| `grab_height` | `0.35` | Camera height above the ball where the descent stops, m |
+| `transit_height` | `2.0` | Height used to carry the ball, m |
+| `ball_diameter` | `0.066` | Real ball diameter, m (tennis 0.066, padel 0.065) |
+| `max_speed` | `0.20` | Autonomous speed limit, m/s (values above 0.20 are clamped) |
 | `world` | `tenis` | Gazebo world name |
 | `model` | `''` | Spawned Gazebo model; empty means `<variant>_0` |
 | `link` | `camera_link` | Link holding the downward camera |
